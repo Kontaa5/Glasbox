@@ -5,16 +5,16 @@
 (() => {
   const melde = (art) => window.dispatchEvent(new CustomEvent('sb-signal', { detail: art }));
 
-  // art: fester Name oder Funktion (args -> Name oder null = nicht melden)
+  // art: fester Name oder Funktion (args, this -> Name oder null = nicht melden)
   const umhuelle = (obj, name, art) => {
     const original = obj && obj[name];
     if (typeof original !== 'function') return;
-    const meldeFuer = (args) => {
-      try { const a = typeof art === 'function' ? art(args) : art; if (a) melde(a); } catch { /* egal */ }
+    const meldeFuer = (args, dies) => {
+      try { const a = typeof art === 'function' ? art(args, dies) : art; if (a) melde(a); } catch { /* egal */ }
     };
     obj[name] = new Proxy(original, {
       construct(ziel, args, neuesZiel) { meldeFuer(args); return Reflect.construct(ziel, args, neuesZiel); },
-      apply(ziel, dies, args) { meldeFuer(args); return Reflect.apply(ziel, dies, args); },
+      apply(ziel, dies, args) { meldeFuer(args, dies); return Reflect.apply(ziel, dies, args); },
     });
   };
 
@@ -26,6 +26,10 @@
     }
   }
   umhuelle(window, 'showOpenFilePicker', 'filepicker');
+  // Dateifeld per Skript öffnen – oft gar nicht in die Seite eingehängt, dann sieht content.js keinen Klick
+  const dateifeld = (_, el) => (el instanceof HTMLInputElement && el.type === 'file' ? 'filepicker' : null);
+  umhuelle(HTMLElement.prototype, 'click', dateifeld);
+  umhuelle(HTMLInputElement.prototype, 'showPicker', dateifeld);
 
   // Berechtigungen (alle per Richtlinie gesperrt – hier nur sichtbar machen, wer fragt)
   if (window.MediaDevices) umhuelle(MediaDevices.prototype, 'getUserMedia', 'perm-kamera');

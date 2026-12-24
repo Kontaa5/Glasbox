@@ -295,6 +295,43 @@ final class AussehenController: NSWindowController {
 
 // MARK: - Stream-Fenster (abgeriegelter WKWebView)
 
+/// Zusatz-Sperren in WebKit für den Fall, dass jemand den Stream-Server im Container übernimmt:
+///   - WebRTC/WebTransport aus: laufen an den Inhaltsregeln vorbei und könnten sonst andere Ports am Mac,
+///     das Heimnetz und das Internet erreichen.
+///   - Zwischenablage-API aus und execCommand gesperrt: sonst könnte die Seite die Mac-Zwischenablage
+///     überschreiben (nie Container → Mac).
+enum WebKitSperren {
+    private static let funktionen: Set<String> = ["PeerConnectionEnabled", "WebTransportEnabled",
+                                                  "AsyncClipboardAPIEnabled", "JavaScriptCanAccessClipboard"]
+
+    /// Läuft in jedem Frame vor dem Code der Seite; nicht zurücksetzbar.
+    private static let skript = """
+    Object.defineProperty(Document.prototype, 'execCommand',
+      { value: function () { return false; }, writable: false, configurable: false });
+    """
+
+    /// Schaltet alles ab. false = dieses macOS kennt einen Schalter nicht (dann kein Fenster öffnen).
+    /// Die Schalter sind nicht öffentlich dokumentiert, daher wird jeder Schritt vorher geprüft.
+    static func anwenden(auf c: WKWebViewConfiguration) -> Bool {
+        c.userContentController.addUserScript(WKUserScript(source: skript, injectionTime: .atDocumentStart,
+                                                           forMainFrameOnly: false))
+        let liste = NSSelectorFromString("_features"), setze = NSSelectorFromString("_setEnabled:forFeature:")
+        let schluessel = NSSelectorFromString("key")
+        guard let klasse = WKPreferences.self as AnyObject as? NSObjectProtocol, klasse.responds(to: liste),
+              c.preferences.responds(to: setze),
+              let alle = klasse.perform(liste)?.takeUnretainedValue() as? [NSObject] else { return false }
+        typealias Setzer = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        let schalte = unsafeBitCast(c.preferences.method(for: setze), to: Setzer.self)
+        var erledigt = Set<String>()
+        for f in alle where f.responds(to: schluessel) {
+            guard let name = f.perform(schluessel)?.takeUnretainedValue() as? String, funktionen.contains(name) else { continue }
+            schalte(c.preferences, setze, false, f)
+            erledigt.insert(name)
+        }
+        return erledigt == funktionen
+    }
+}
+
 /// Der Stream fängt alle Tasten für den Container ab – App-Kürzel (Cmd+Q/H/M/R/Komma, Ctrl+Cmd+F)
 /// gehen deshalb zuerst an die App, damit sie immer funktionieren. Cmd+W (Tab schließen) und
 /// Cmd+Plus/Minus/0 (Seiten-Zoom) gehen an Brave.
@@ -328,6 +365,10 @@ final class StreamWebView: WKWebView {
 
     // Mauszeiger nach 10 s ohne Bewegung ausblenden (macOS zeigt ihn bei der nächsten Bewegung wieder).
     // Die App macht das selbst, weil Seiten im Container es nicht zuverlässig tun.
+    // Cmd+C/Cmd+X nie aus der Stream-Seite in die Mac-Zwischenablage (Brave im Container bekommt die Taste trotzdem).
+    @objc func copy(_ sender: Any?) {}
+    @objc func cut(_ sender: Any?) {}
+
     private var mausMonitor: Any?
     private var ausblenden: DispatchWorkItem?
 
@@ -356,6 +397,7 @@ final class StreamWebView: WKWebView {
 final class StreamController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     var schliessenGewuenscht: (() -> Void)?
     private(set) var webView: WKWebView!
+    private(set) var gesperrt = false   // WebKitSperren aktiv? Sonst wird nichts geladen.
 
     convenience init(modus: String, regeln: WKContentRuleList?) {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
@@ -373,6 +415,7 @@ final class StreamController: NSWindowController, NSWindowDelegate, WKNavigation
         c.allowsAirPlayForMediaPlayback = false
         c.preferences.isElementFullscreenEnabled = false  // Vollbild nur über das Fenster (Ctrl+Cmd+F)
         if let regeln { c.userContentController.add(regeln) }
+        gesperrt = WebKitSperren.anwenden(auf: c)
         c.userContentController.addUserScript(WKUserScript(source: Self.fluessigScrollen,
                                                            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = StreamWebView(frame: .zero, configuration: c)
@@ -381,7 +424,7 @@ final class StreamController: NSWindowController, NSWindowDelegate, WKNavigation
         webView.allowsMagnification = false
         w.contentView = webView
         if !w.setFrameUsingName("GlasboxStream") { w.center() }
-        webView.load(URLRequest(url: adresse))
+        if gesperrt { webView.load(URLRequest(url: adresse)) }
     }
 
     // Trackpad: Bewegung × Scroll-Tempo, ganzzahlig weitergereicht.
@@ -531,6 +574,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stream: StreamController?
     private var regeln: WKContentRuleList?
     private var beendetSich = false
+    private var startet = false              // Container fährt gerade hoch
+    private var beendenNachStart = false     // währenddessen Cmd+Q gedrückt
+    private var loescht = false              // sb stop läuft: App muss bis zum Ergebnis offen bleiben
 
     func applicationDidFinishLaunching(_ n: Notification) {
         aussehen.ladeAusEinstellungen()
@@ -561,6 +607,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             self.regeln = liste
+            // Schon vor dem Start prüfen, nicht erst wenn der Container läuft.
+            guard WebKitSperren.anwenden(auf: WKWebViewConfiguration()) else {
+                self.meldeUndBeende("Glasbox kann WebKit auf diesem macOS nicht vollständig absichern und startet deshalb nicht.")
+                return
+            }
             self.pruefeZustand()
         }
     }
@@ -579,9 +630,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let s = StartController()
         s.einstellungen = { [weak self] in self?.zeigeAussehen(nil) }
         s.gewaehlt = { [weak self, weak s] modus in
+            self?.startet = true
             DispatchQueue.global().async {
                 let (code, aus) = Sb.ausfuehren(["hochfahren", modus])
                 DispatchQueue.main.async {
+                    self?.startet = false
+                    if self?.beendenNachStart == true { self?.beendeGlasbox(); return }
                     if code == 0 {
                         s?.close(); self?.start = nil
                         self?.zeigeStream(modus)
@@ -618,6 +672,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func zeigeStream(_ modus: String) {
         gibThemaWeiter()
         let s = StreamController(modus: modus, regeln: regeln)
+        // Ohne alle Sperren kein Fenster – lieber gar nicht als ungeschützt.
+        guard s.gesperrt else {
+            meldeUndBeende("Glasbox konnte WebKit auf diesem macOS nicht vollständig absichern und öffnet das Fenster nicht. "
+                + "Falls Glasbox läuft: im Terminal mit ./sb stop beenden.")
+            return
+        }
         s.schliessenGewuenscht = { [weak self] in self?.frageBeenden() }
         stream = s
         s.showWindow(nil)
@@ -626,6 +686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Schließen oder Cmd+Q: beenden + löschen (Standard) oder im Hintergrund laufen lassen.
     private func frageBeenden() {
+        if loescht { return }
         let a = NSAlert()
         a.messageText = "Glasbox beenden?"
         a.informativeText = "Beim Beenden wird alles im Container gelöscht – Verlauf, Cookies, Dateien – und er braucht keine Leistung mehr."
@@ -640,6 +701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func beendeGlasbox() {
+        loescht = true
         stream?.window?.title = "Glasbox – wird beendet …"
         stream?.webView.loadHTMLString("<body style='background:#0f1115;color:#8b92a0;font:15px system-ui;display:grid;place-items:center;height:90vh'>Glasbox wird beendet und gelöscht …</body>", baseURL: nil)
         DispatchQueue.global().async {
@@ -663,6 +725,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        // Mitten im Start: erst hochfahren lassen, dann löschen – sonst liefe der Container unbemerkt weiter.
+        if startet && !beendetSich {
+            beendenNachStart = true
+            start?.zeige("Wird gleich beendet …")
+            return .terminateCancel
+        }
+        // Beim Löschen nicht abbrechen – sonst bliebe der Container samt Daten unbemerkt liegen.
+        if loescht && !beendetSich { return .terminateCancel }
         if beendetSich || stream == nil { return .terminateNow }
         frageBeenden()
         return .terminateCancel

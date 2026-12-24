@@ -20,7 +20,7 @@ URL="http://127.0.0.1:${PORT}"
 # Alle Daten (Einstellungen, Schlüssel, Build, Fenster-Profil) bewusst NICHT im Code-Ordner:
 # liegt der auf dem Schreibtisch/in Dokumenten, verlangt macOS Ordnerzugriff. Library braucht keine Freigabe.
 LAUFZEIT="$HOME/Library/Application Support/Glasbox"
-ZUSCHAUER="$LAUFZEIT/zuschauer"     # eigenes Brave-Profil nur für das Fenster
+ZUSCHAUER="$LAUFZEIT/zuschauer"     # eigenes Brave-Profil nur für das Fenster (pro Sitzung neu, siehe zuschauer_profil)
 # Zufälliges Passwort pro Start (Benutzer "glasbox"): Ohne es kommt niemand an den Stream – auch keine
 # Webseite im Mac-Browser per DNS-Rebinding (Selkies lässt Verbindungen von der eigenen Origin immer zu).
 ZUGANG="$LAUFZEIT/zugang"
@@ -38,16 +38,17 @@ gelb()  { printf '\033[33m%s\033[0m\n' "$*"; }
 
 # Ja/Nein-Frage: im Terminal per read, aus Glasbox.app (kein Terminal) als macOS-Dialog.
 # Der Text wird als Argument übergeben, nie in das AppleScript eingebaut.
+# frage <Text> [Nein] – zweites Argument: Vorauswahl im Dialog (Standard: Ja)
 frage() {
   if [ -t 0 ]; then
     local a
     read -r -p "$1 [j/N] " a
     [[ "$a" =~ ^[jJyY]$ ]]
   else
-    [ "$(osascript - "$1" <<'AS' 2>/dev/null
+    [ "$(osascript - "$1" "${2:-Ja}" <<'AS' 2>/dev/null
 on run argv
   activate
-  display dialog (item 1 of argv) with title "Glasbox" buttons {"Nein", "Ja"} default button "Ja"
+  display dialog (item 1 of argv) with title "Glasbox" buttons {"Nein", "Ja"} default button (item 2 of argv)
   return button returned of result
 end run
 AS
@@ -116,7 +117,7 @@ vpn_check() {
     *)
       rot "⚠ Kein VPN erkannt (Standardroute über ${iface:-?}). Deine echte IP wäre sichtbar."
       if [ "${OHNE_VPN:-}" != 1 ]; then
-        frage "Kein VPN erkannt – deine echte IP wäre sichtbar. Trotzdem starten?" || exit 1
+        frage "Kein VPN erkannt – deine echte IP wäre sichtbar. Trotzdem starten?" Nein || exit 1
       fi;;
   esac
 }
@@ -187,14 +188,38 @@ woechentlich_fragen() {
   fi
 }
 
+# Fenster-Profil gehört zu genau einer Sitzung (Ordner = Container-ID) und wird beim Beenden gelöscht:
+# Was ein übernommener Stream dort ablegt (z. B. ein Service Worker), erreicht die nächste Sitzung nie.
+# Vorher das Fenster schließen – sonst schreibt Brave weiter in den Ordner und das Löschen scheitert.
+# Trifft nur Prozesse mit genau diesem Profil-Ordner, nie dein normales Brave.
+zuschauer_loeschen() {
+  local muster
+  [ -d "$LAUFZEIT/zuschauer" ] || return 0
+  muster="--user-data-dir=$(printf '%s' "$LAUFZEIT/zuschauer/" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+  pkill -u "$(id -u)" -f -- "$muster" 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    if rm -rf "$LAUFZEIT/zuschauer" 2>/dev/null && ! pgrep -u "$(id -u)" -f -- "$muster" >/dev/null; then
+      rm -rf "$LAUFZEIT/zuschauer" 2>/dev/null && return 0
+    fi
+    sleep 0.5
+  done
+  gelb "⚠ Fenster-Profil nicht ganz gelöscht – bitte das Glasbox-Brave-Fenster schließen und ./sb stop wiederholen."
+}
+
 zuschauer_profil() {
+  local id
+  id=$(docker inspect -f '{{.Id}}' "$NAME")
+  [[ "$id" =~ ^[0-9a-f]{64}$ ]] || fehler "Der Glasbox-Container wurde unerwartet beendet. Bitte neu starten."
+  ZUSCHAUER="$LAUFZEIT/zuschauer/${id:0:16}"
   [ -d "$ZUSCHAUER/Default" ] && return 0
-  mkdir -p "$ZUSCHAUER/Default" "$ZUSCHAUER-downloads"
-  # Downloads nur mit Nachfrage, keine Benachrichtigungen/Kamera/Mikro/Standort/Zwischenablage-Lesen
-  python3 -I - "$ZUSCHAUER/Default/Preferences" "$ZUSCHAUER-downloads" <<'PY'
+  mkdir -p "$ZUSCHAUER/Default" "$LAUFZEIT/zuschauer-downloads"
+  # Downloads gesperrt, WebRTC nur über den (toten) Proxy, keine Benachrichtigungen/Kamera/Mikro/Standort/Zwischenablage-Lesen
+  python3 -I - "$ZUSCHAUER/Default/Preferences" "$LAUFZEIT/zuschauer-downloads" <<'PY'
 import json, sys
 nein = 2
 json.dump({
+    "download_restrictions": 3,
+    "webrtc": {"ip_handling_policy": "disable_non_proxied_udp", "multiple_routes_enabled": False, "nonproxied_udp_enabled": False},
     "download": {"prompt_for_download": True, "default_directory": sys.argv[2], "directory_upgrade": True},
     "profile": {"default_content_setting_values": {
         "notifications": nein, "geolocation": nein, "media_stream_camera": nein,
@@ -206,12 +231,30 @@ json.dump({
 PY
 }
 
+# Gehört der Port wirklich OrbStack? docker run meldet KEINEN Fehler, wenn ihn schon ein anderes Programm
+# (oder ein anderer Benutzer) hält – dann bekäme der das Passwort und könnte ein falsches Fenster zeigen.
+# lsof zeigt nur eigene Prozesse; zwei Programme können dieselbe Adresse nicht gleichzeitig halten.
+port_ist_unserer() {
+  /usr/sbin/lsof -nP -a -u "$(id -u)" -iTCP@127.0.0.1:"$PORT" -sTCP:LISTEN -Fc 2>/dev/null | grep -q '^cOrbStack'
+}
+
 warte_bereit() {
-  for _ in $(seq 1 45); do
+  local i port_ok=""
+  for i in $(seq 1 45); do
     laeuft || fehler "Der Glasbox-Container wurde unerwartet beendet. Bitte neu starten."
-    printf 'user = "glasbox:%s"\n' "$(cat "$ZUGANG")" | curl -fs --max-time 2 -K - -o /dev/null "$URL/" && return 0
+    if port_ist_unserer; then
+      port_ok=1
+      # -q/--noproxy: keine fremde curl-Einstellung und kein Proxy bekommt das Passwort zu sehen
+      printf 'user = "glasbox:%s"\n' "$(cat "$ZUGANG")" \
+        | curl -q -fs --noproxy '*' --max-time 2 -K - -o /dev/null "$URL/" && return 0
+    fi
+    [ -n "$port_ok" ] || [ "$i" -lt 10 ] || break   # OrbStack öffnet den Port sofort, 10 s reichen
     sleep 1
   done
+  if [ -z "$port_ok" ]; then
+    docker stop "$NAME" >/dev/null 2>&1 || true
+    fehler "Port $PORT ist von einem anderen Programm belegt – Glasbox wurde nicht geöffnet."
+  fi
   fehler "Glasbox antwortet nicht (Details: ./sb log)."
 }
 
@@ -219,6 +262,13 @@ oeffne_fenster() {
   warte_bereit
   [ -d "/Applications/Brave Browser.app" ] || fehler "Brave fehlt am Mac – Glasbox braucht Brave für das Fenster."
   zuschauer_profil
+  # Das Passwort steht nur in dieser Datei (nur für dich lesbar), nicht in der Befehlszeile: die sehen
+  # mit ps auch andere Benutzer am Mac. Zeichen sind geprüft, daher sicher in HTML.
+  local pw start_datei="$ZUSCHAUER/start.html"
+  pw=$(cat "$ZUGANG")
+  [[ "$pw" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || fehler "Zugang ungültig – bitte ./sb stop und neu starten."
+  printf '<!doctype html><meta charset="utf-8"><title>Glasbox</title><meta http-equiv="refresh" content="0;url=http://glasbox:%s@127.0.0.1:%s/">\n' \
+    "$pw" "$PORT" > "$start_datei"
   # Eigenes Profil (keine Erweiterungen, keine Cookies deiner anderen Seiten), kein Schlüsselbund.
   # Alles außer 127.0.0.1:PORT läuft auf einen toten Proxy -> das Fenster kann nur mit dem Container
   # reden, nicht mit deinen anderen localhost-Apps (Next, pgAdmin …) und nicht ins Internet.
@@ -226,7 +276,7 @@ oeffne_fenster() {
     --user-data-dir="$ZUSCHAUER" --use-mock-keychain \
     --no-first-run --no-default-browser-check --disable-extensions --disable-sync \
     --proxy-server="http://127.0.0.1:9" --proxy-bypass-list="<-loopback>;127.0.0.1:${PORT}" \
-    --app="http://glasbox:$(cat "$ZUGANG")@127.0.0.1:${PORT}/"
+    --app="$(python3 -I -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$start_datei")"
   gruen "✓ Fenster geöffnet"
 }
 
@@ -239,7 +289,7 @@ start() {
   if laeuft; then
     local aktiv
     aktiv=$(docker inspect -f '{{index .Config.Labels "glasbox.modus"}}' "$NAME")
-    [ "$aktiv" = "$modus" ] || fehler "Glasbox läuft schon im Modus „$aktiv“. Erst ./sb stop, dann neu starten."
+    [ "$aktiv" = "$modus" ] || fehler "Glasbox läuft schon im Modus „${aktiv}“. Erst ./sb stop, dann neu starten."
     [ "$fenster" = ohne-fenster ] || oeffne_fenster
     return
   fi
@@ -252,6 +302,8 @@ start() {
     woechentlich_fragen
   fi
 
+  # Während der Fragen könnte Glasbox woanders gestartet worden sein – dessen Dateien nicht überschreiben
+  if laeuft; then fehler "Glasbox wurde inzwischen schon gestartet."; fi
   local res cpu ram tz
   res=$(python3 -I "$DIR/docker/vorbereiten.py" "$DIR" "$LAUFZEIT" "$modus" "$(mac_thema)") || fehler "einstellungen.json fehlerhaft (Details im Terminal bzw. in $LAUFZEIT/app.log)."
   cpu=${res% *}; ram=${res#* }
@@ -261,6 +313,7 @@ start() {
   [[ "$tz" =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$ ]] || tz=UTC
 
   reste_loeschen
+  zuschauer_loeschen
   rm -f "$ZUGANG"
   python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' > "$ZUGANG"
   chmod 600 "$ZUGANG"
@@ -271,12 +324,14 @@ start() {
   docker run -d --rm --name "$NAME" --hostname "$NAME" \
     -p "127.0.0.1:${PORT}:3000" \
     --label glasbox.modus="$modus" \
+    --log-driver json-file --log-opt max-size=10m --log-opt max-file=2 \
     --shm-size=1g --memory="${ram}g" --cpus="$cpu" --pids-limit=4096 \
     --security-opt no-new-privileges \
     --security-opt seccomp="$LAUFZEIT/build/seccomp-brave.json" \
     --cap-drop ALL \
     --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \
     --cap-add FOWNER --cap-add KILL --cap-add NET_ADMIN \
+    --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.default.disable_ipv6=1 \
     -e PUID=1000 -e PGID=1000 -e TZ="$tz" -e DISABLE_IPV6=true \
     -e HARDEN_DESKTOP=true \
     -e DISABLE_CLOSE_BUTTON=true -e DISABLE_MOUSE_BUTTONS=true -e RESTART_APP=true \
@@ -305,6 +360,7 @@ start() {
     -v "$LAUFZEIT/erweiterung.json:/etc/brave/policies/managed/erweiterung.json:ro" \
     -v "$LAUFZEIT/modus.json:/etc/brave/policies/managed/modus.json:ro" \
     "$IMAGE" >/dev/null
+  unset SELKIES_BASIC_AUTH_PASSWORD
   [ "$modus" = labor ] && gelb "🧪 Labor-Modus: Downloads erlaubt – bleiben im Container, beim Beenden gelöscht"
   gruen "✓ Container gestartet (frisch, ohne Zugriff auf deine Dateien)"
   if [ "$fenster" = ohne-fenster ]; then warte_bereit; else oeffne_fenster; fi
@@ -312,11 +368,24 @@ start() {
 
 stop() {
   docker_bereit
-  if ! laeuft; then reste_loeschen; echo "Läuft nicht."; return; fi
+  if ! laeuft; then reste_loeschen; zuschauer_loeschen; rm -f "$ZUGANG"; echo "Läuft nicht."; return; fi
   local n
-  n=$(docker exec "$NAME" sh -c 'find /config -path /config/.config -prune -o -type f \( -path "*/Downloads/*" -o -path "*/Desktop/*" \) -print 2>/dev/null | wc -l' || echo "?")
+  # Nur eine Info, höchstens 3 s: der Container darf das Löschen nicht aufhalten (z. B. mit Riesen-Ordnern).
+  n=$(docker exec "$NAME" timeout -k 1 3 sh -c 'find /config -path /config/.config -prune -o -type f \( -path "*/Downloads/*" -o -path "*/Desktop/*" \) -print 2>/dev/null | wc -l' || echo "?")
   echo "Dateien in Downloads/Desktop des Containers: ${n// /} (werden jetzt gelöscht)"
   docker stop "$NAME" >/dev/null
+  # --rm löscht erst kurz nach dem Stoppen – „gelöscht“ nur melden, wenn es stimmt
+  for _ in $(seq 1 20); do
+    docker container inspect "$NAME" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  docker info >/dev/null 2>&1 || fehler "OrbStack antwortet nicht mehr – Löschen nicht bestätigt. Bitte ./sb stop wiederholen."
+  if docker container inspect "$NAME" >/dev/null 2>&1; then
+    docker rm -fv "$NAME" >/dev/null 2>&1 || true   # evtl. läuft das Löschen gerade noch
+    sleep 1
+    if docker container inspect "$NAME" >/dev/null 2>&1; then fehler "Container konnte nicht gelöscht werden."; fi
+  fi
+  zuschauer_loeschen
   rm -f "$ZUGANG"
   gruen "✓ Beendet – Container samt Verlauf, Cookies und Dateien gelöscht"
 }
@@ -342,6 +411,10 @@ case "${1:-start}" in
   status) status;;
   thema) thema_setzen "${2:-}" "${3:-}" "${4:-}";;
   modus) laeuft && docker inspect -f '{{index .Config.Labels "glasbox.modus"}}' "$NAME" || true;;
-  log) docker logs --tail 80 "$NAME";;
+  # Steuerzeichen raus: der Container soll dein Terminal nicht steuern können (z. B. Zwischenablage per OSC 52)
+  log) docker logs --tail 80 "$NAME" 2>&1 | python3 -I -c '
+import sys
+for z in sys.stdin.buffer:
+    print("".join(c for c in z.decode("utf-8", "replace") if c == "\t" or c.isprintable()))';;
   *) sed -n '2,8p' "$0"; exit 1;;
 esac

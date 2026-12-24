@@ -19,7 +19,8 @@ for f in Dockerfile policies.json updates.xml wrapped-brave firewall.sh glasbox.
   cp "$ROOT/docker/$f" "$CODE/docker/"
 done
 cp "$ROOT/icon/glasbox-512.png" "$CODE/icon/"
-find "$CODE" -name '__pycache__' -prune -exec rm -rf {} +
+cp "$ROOT/LICENSE" "$ROOT/docker/NOTICE.md" "$ROOT/docker/LICENSE-moby.txt" "$CODE/"
+find "$CODE" \( -name '__pycache__' -o -name '.DS_Store' \) -prune -exec rm -rf {} +
 chmod 755 "$APP/Contents/MacOS/Glasbox" "$CODE/sb"
 # Hardened Runtime: keine fremden Bibliotheken/DYLD-Variablen in die App einschleusbar
 codesign --force --options runtime --sign - "$APP" 2>/dev/null

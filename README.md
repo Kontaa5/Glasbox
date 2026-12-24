@@ -53,9 +53,9 @@ Nichts vom Mac kommt auf die Seiten, nichts von den Seiten kommt auf den Mac.
    danach startet alles lokal in Sekunden.
 
 Die App ist eigenständig: der Code steckt in der App, alle Daten liegen in
-`~/Library/Application Support/Glasbox` (Einstellungen, Schlüssel, Fenster-Profil).
+`~/Library/Application Support/Glasbox` (Einstellungen, Schlüssel, Log).
 Deshalb braucht Glasbox **keinen Zugriff auf Schreibtisch, Dokumente oder Downloads**.
-Die App startet Glasbox im Hintergrund und beendet sich sofort wieder.
+Getestet unter macOS 27. Kennt ein anderes macOS die nötigen WebKit-Sperren nicht, startet die App lieber gar nicht.
 
 Beim ersten Start erzeugt Glasbox einen **eigenen Signierschlüssel** für seine Erweiterung
 (nur in Library, nie im Repo). Jede Installation hat dadurch eine andere Erweiterungs-ID –
@@ -115,7 +115,7 @@ Beim ersten Start wird `~/Library/Application Support/Glasbox/einstellungen.json
 
 `Beenden` bzw. `./sb stop` löscht den Container **und** seinen Speicher (Verlauf, Cookies, Cache,
 heruntergeladene Dateien). Übrig bleiben nur: das Brave-Image (das Programm, ohne Surf-Daten),
-deine Einstellungen und das leere Fenster-Profil in Library.
+deine Einstellungen, der Signierschlüssel und das App-Log (ohne Surf-Daten) in Library.
 
 ## Wie es funktioniert
 
@@ -123,7 +123,7 @@ deine Einstellungen und das leere Fenster-Profil in Library.
  Mac                                         OrbStack (Linux-VM)
 ┌──────────────────────────────┐            ┌───────────────────────────────────────────┐
 │ Glasbox-Fenster              │  Bild +    │ Container „glasbox“ (frisch bei jedem Start)│
-│ (eigenes Brave-Profil,       │◀─ Ton ─────│  Brave + Glasbox-Erweiterung               │
+│ (abgeriegeltes WebKit,       │◀─ Ton ─────│  Brave + Glasbox-Erweiterung               │
 │  kann NUR 127.0.0.1:1111)    │── Maus/ ──▶│  Firewall: lokales Netz gesperrt          │
 │                              │   Tasten   │  ──▶ Internet (über dein VPN)              │
 └──────────────────────────────┘            └───────────────────────────────────────────┘
@@ -137,22 +137,25 @@ Das Fenster zeigt nur einen **Bildstream**. Der Code der Webseiten läuft aussch
 2. **Container ohne Ordner vom Mac** – nur zwei Einstellungsdateien, schreibgeschützt.
 3. **Port nur auf `127.0.0.1:1111`** – nur von diesem Mac erreichbar, nicht aus WLAN oder Internet
    (1111 statt 3000, damit es nicht mit Next & Co. kollidiert). Funktioniert mit und ohne VPN.
-   Fremde Webseiten werden von der Oberfläche abgewiesen (Origin-Prüfung).
+   Geschützt mit einem zufälligen Passwort pro Start (nur für dich lesbar): Fremde Webseiten, andere Benutzer am Mac
+   und DNS-Rebinding kommen nicht hinein. Hält ein anderes Programm den Port, startet das Fenster nicht.
 4. **Brave-Sandbox an** (im Basis-Image aus): Namespace + seccomp. Fehlt sie, startet Brave nicht.
 5. **Container gehärtet**: fast alle Linux-Rechte entfernt, `no-new-privileges`, kein sudo, kein Terminal,
-   Speicher-/CPU-/Prozess-Limit, ungenutzte Weiterleitungen im Webserver entfernt.
+   Speicher-/CPU-/Prozess-Limit.
 6. **Firewall im Container**: Router, NAS, der Mac, das OrbStack-Netz und alles im lokalen Netz sind gesperrt.
-   Ohne aktive Firewall startet Brave nicht.
+   IPv6 ist im Container aus. Ohne aktive Firewall startet Brave nicht.
 7. **Abgeriegeltes Fenster** (Glasbox.app, Apple WebKit): lädt ausschließlich `127.0.0.1:1111` –
    Inhaltsregeln sperren jede andere Anfrage (getestet: localhost-Apps, Router, Internet gesperrt).
    Speichert nichts (nicht-persistenter Speicher), keine Downloads, keine Dateiauswahl, keine Kamera,
-   kein Mikrofon, keine Pop-ups, keine Verbindung von der Seite zur App.
-   Im Terminal öffnet `./sb` stattdessen ein ebenso abgeriegeltes Brave-Fenster mit eigenem Profil.
+   kein Mikrofon, keine Pop-ups, keine Verbindung von der Seite zur App. WebRTC, WebTransport und das Schreiben
+   in die Mac-Zwischenablage sind in WebKit abgeschaltet.
+   Im Terminal öffnet `./sb` stattdessen ein Brave-Fenster mit eigenem Profil (pro Sitzung neu, beim Beenden gelöscht).
+   Es ist etwas schwächer geschützt (Zwischenablage-Schreiben nach Klick und Dateiauswahl sind dort möglich) – empfohlen ist die App.
    Darum **nie in einem normalen Browser-Tab öffnen**.
 8. **Zwischenablage nur Mac → Container** und nur über das Feld in der Seitenleiste.
    Kein Datei-Transfer, keine Teilen-Links, kein Mikro, keine Kamera.
 9. **Brave-Richtlinien** ([docker/policies.json](docker/policies.json)): Downloads und Dateiauswahl gesperrt,
-   JavaScript-JIT aus (damit auch WebAssembly), WebGL aus, XSLT aus, PDFs werden nicht gerendert,
+   JavaScript-JIT aus (damit auch WebAssembly; gilt auch für heruntergeladene HTML-Dateien), WebGL aus, XSLT aus, PDFs werden nicht gerendert,
    Zugriff auf lokales Netz gesperrt, nur HTTPS, Zertifikatsfehler nicht übergehbar, WebRTC-IP-Leak-Schutz,
    keine Passwörter/Autofill, Cookies nur für die Sitzung, fremde Erweiterungen gesperrt.
 10. **Brave Shields**: Werbe-/Tracker-Blocker, Cookie-Banner-Blocker, Miner-Listen.
@@ -162,11 +165,27 @@ Das Fenster zeigt nur einen **Bildstream**. Der Code der Webseiten läuft aussch
 - JIT aus macht JavaScript-lastige Seiten langsamer; WebAssembly-Seiten (Spiele, manche Tools) gehen nicht.
 - Brave und der Stream-Server laufen im Container als derselbe Nutzer. Bricht ein Angreifer aus Braves
   Sandbox aus, kontrolliert er auch den Stream – deshalb ist das Fenster am Mac abgeriegelt.
-- Weiterleitungen werden erkannt, *nachdem* die Zielseite zu laden beginnt – ein paar Millisekunden Skript
-  können dort laufen (im Container).
+- Server-Weiterleitungen werden vor dem Laden gestoppt. Weiterleitungen per JavaScript/Meta werden erst erkannt,
+  *nachdem* die Zielseite zu laden beginnt – ein paar Millisekunden Skript können dort laufen (im Container).
 - CPU pro Seite ist eine Schätzung (gemessen wird der ganze Browser, während die Seite sichtbar ist).
 - Kein VPN-Kill-Switch: fällt das VPN aus, geht der Verkehr über deine normale Leitung.
-- Programme auf deinem Mac selbst können `127.0.0.1:1111` erreichen (aber nichts aus dem Netzwerk).
+- Programme auf deinem Mac können `127.0.0.1:1111` erreichen, kommen aber ohne das Passwort nicht hinein.
+- Springt eine Seite erst mehr als 5 s nach deiner letzten Eingabe selbst weiter (z. B. Bestätigung am Handy),
+  kommt die Sperrseite. Ebenso bei Links in PDFs (Labor). Seiten, die du brauchst: `erlaubte_weiterleitungen`.
+- In Netzen mit öffentlichen IP-Adressen (z. B. manche Unis) sperrt die Firewall Nachbargeräte nicht.
+
+## Datenschutz
+
+Glasbox hat keinen eigenen Server, keine Konten, keine Telemetrie und keine Werbung. Der Entwickler bekommt keine Daten.
+Diese Verbindungen gibt es:
+
+| Wohin | Wann | Was |
+|---|---|---|
+| [ipinfo.io](https://ipinfo.io/privacy-policy) (Ersatz: [ipify.org](https://www.ipify.org)) | bei jedem neuen Tab und bei ↻ | deine IP-Adresse – für die Anzeige „Deine IP“. Die Dienste sitzen in den USA |
+| lscr.io / GitHub Container Registry | erster Start, Update | Abruf des Brave-Images |
+| Brave und die besuchten Websites | beim Surfen | wie in jedem Browser; z. B. Filterlisten, Safe Browsing, Suche ([Brave-Datenschutz](https://brave.com/privacy/browser/)) |
+
+Lokal bleiben nur Einstellungen, Schlüssel und Log (siehe oben). Kein Schutz ist vollständig – Glasbox verringert Risiken.
 
 ## Projektaufbau
 
@@ -179,7 +198,7 @@ Das Fenster zeigt nur einen **Bildstream**. Der Code der Webseiten läuft aussch
 | `docker/policies.json` | Brave-Richtlinien (Vorlage, ID wird pro Klon eingesetzt) |
 | `docker/vorbereiten.py` | Schlüssel erzeugen, Vorlagen füllen, Einstellungen prüfen, Build-Ordner in Library anlegen |
 | `docker/firewall.sh`, `docker/wrapped-brave` | Firewall, Brave-Start mit Sandbox |
-| `docker/seccomp-brave.json` | seccomp-Profil (aus `make-seccomp.py` + Docker-Standardprofil) |
+| `docker/seccomp-brave.json` | seccomp-Profil (aus `make-seccomp.py` + Docker-Standardprofil, Apache-2.0, siehe [docker/NOTICE.md](docker/NOTICE.md)) |
 | `extension/` | Glasbox-Erweiterung: Dashboard, Weiterleitungs- und Mining-Wächter |
 | `icon/` | Icon (SVG), Icon-Composer-Paket, kompiliertes App-Icon, `baue-icons.sh` (braucht Xcode) |
 

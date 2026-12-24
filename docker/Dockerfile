@@ -8,7 +8,7 @@ ARG BASE=lscr.io/linuxserver/brave:latest
 FROM ${BASE} AS packer
 COPY extension /tmp/pack/ext
 COPY extension.pem /tmp/pack/key.pem
-RUN /opt/brave.com/brave/brave --no-sandbox --headless \
+RUN --network=none /opt/brave.com/brave/brave --no-sandbox --headless \
       --pack-extension=/tmp/pack/ext --pack-extension-key=/tmp/pack/key.pem >/dev/null 2>&1 ; \
     test -s /tmp/pack/ext.crx
 

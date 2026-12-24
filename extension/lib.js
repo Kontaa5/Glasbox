@@ -3,18 +3,29 @@
 const ZWEISTUFIGE_TLDS = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'co.at', 'or.at', 'gv.at', 'ac.at',
   'com.au', 'net.au', 'org.au', 'co.nz', 'co.jp', 'com.br', 'com.cn', 'com.tr',
+  'go.jp', 'go.kr', 'go.th', 'go.id', 'in.th', 'web.id', 'my.id', 'sch.id', 'biz.id', 'me.uk', 'ltd.uk', 'plc.uk', 'sch.uk',
+  'info.pl', 'biz.pl', 'web.tr', 'gen.tr', 'info.tr', 'biz.tr', 'firm.in', 'gen.in', 'ind.in', 'web.za', 'school.nz', 'id.au', 'in.ua',
   'co.in', 'co.za', 'com.mx', 'com.ar', 'co.kr', 'co.il', 'com.sg', 'com.hk', 'com.tw', 'ne.jp', 'or.jp',
   // Hosting-Dienste: jede Unterseite gehört jemand anderem
   'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'r2.dev', 'vercel.app', 'netlify.app', 'web.app',
   'firebaseapp.com', 'herokuapp.com', 'blogspot.com', 'appspot.com', 'azurewebsites.net', 'cloudfront.net',
   'onrender.com', 'fly.dev', 'glitch.me', 'ngrok.io', 'ngrok-free.app', 'repl.co', 'surge.sh',
+  'myshopify.com', 'wordpress.com', 'weebly.com', 'wixsite.com', 'webflow.io', 'framer.app', 'framer.website',
+  'lovable.app', 'replit.app', 'replit.dev', 'railway.app', 'deno.dev', 'supabase.co', 'trycloudflare.com',
+  'translate.goog', 'b-cdn.net', 'neocities.org', 'tumblr.com', 'gitbook.io', 'readthedocs.io', 'hf.space',
+  'streamlit.app', 'loca.lt', 'duckdns.org', 'carrd.co', 'square.site', 'godaddysites.com', 'notion.site',
+]);
+// Unter Länder-Endungen (.th, .pl …) sind diese zweiten Teile fast immer Registrierungs-Ebenen (co.th, com.pl).
+// Nur eindeutige Kürzel: Wörter wie web/id/me sind auch normale Adressen (web.de, id.me) – die stehen oben einzeln.
+const ZWEITE_EBENE = new Set([
+  'co', 'com', 'net', 'org', 'or', 'ne', 'gov', 'gob', 'gouv', 'gv', 'edu', 'ac', 'mil', 'nom',
 ]);
 
 // Grobe „Seite“ (eTLD+1) einer URL, z. B. https://a.b.example.co.at/x -> example.co.at
 export function site(url) {
   let host;
   try {
-    host = new URL(url).hostname.toLowerCase();
+    host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '');   // „a.com.“ ist dieselbe Adresse wie „a.com“
   } catch {
     return '';
   }
@@ -23,7 +34,9 @@ export function site(url) {
   const teile = host.split('.');
   if (teile.length <= 2) return host;
   const letzte2 = teile.slice(-2).join('.');
-  return ZWEISTUFIGE_TLDS.has(letzte2) ? teile.slice(-3).join('.') : letzte2;
+  const [zweite, endung] = teile.slice(-2);
+  if (teile.length === 3 && teile[0] === 'www' && ZWEISTUFIGE_TLDS.has(letzte2)) return letzte2;   // www.tumblr.com = tumblr.com
+  return ZWEISTUFIGE_TLDS.has(letzte2) || (endung.length === 2 && ZWEITE_EBENE.has(zweite)) ? teile.slice(-3).join('.') : letzte2;
 }
 
 export function istWebUrl(url) {

@@ -47,7 +47,8 @@ os.makedirs(build)
 for name in ("policies.json", "updates.xml"):
     text = open(os.path.join(ordner, "docker", name), encoding="utf-8").read()
     open(os.path.join(build, name), "w", encoding="utf-8").write(text.replace("__EXT_ID__", ext_id))
-shutil.copytree(os.path.join(ordner, "extension"), os.path.join(build, "extension"))
+shutil.copytree(os.path.join(ordner, "extension"), os.path.join(build, "extension"),
+                ignore=shutil.ignore_patterns(".DS_Store"))
 manifest_pfad = os.path.join(build, "extension", "manifest.json")
 manifest = json.load(open(manifest_pfad, encoding="utf-8"))
 manifest["key"] = ext_key

@@ -42,8 +42,10 @@ if [ "${PIXELFLUX_WAYLAND,,}" == "true" ]; then
   WAYLAND="--ozone-platform=wayland"
 fi
 
+# jitless zusätzlich zu den Richtlinien: die gelten nicht für lokale Dateien (file://, Labor-Downloads).
 exec ${BIN} \
   --no-first-run \
+  --js-flags=--jitless \
   --enable-smooth-scrolling \
   --password-store=basic \
   --simulate-outdated-no-au='Tue, 31 Dec 2099 23:59:59 GMT' \

@@ -42,6 +42,7 @@ async function ladeIp(config) {
     let daten;
     try {
       const r = await fetch('https://ipinfo.io/json', { cache: 'no-store', credentials: 'omit' });
+      if (!r.ok) throw new Error('ipinfo ' + r.status);   // z. B. Abfrage-Limit erreicht
       daten = await r.json();
     } catch {
       const r = await fetch('https://api.ipify.org?format=json', { cache: 'no-store', credentials: 'omit' });
@@ -59,6 +60,10 @@ async function ladeIp(config) {
     if (heim) {
       status.className = 'status warn';
       status.textContent = 'Achtung: Heim-Anbieter „' + kuerzen(heim, 40) + '“ – VPN aus?';
+    } else if (config.heim_provider.length && !org.trim()) {
+      // Nie Entwarnung geben, wenn der Anbieter gar nicht bekannt ist (Ersatzdienst liefert nur die IP)
+      status.className = 'status warn';
+      status.textContent = 'Anbieter unbekannt – VPN selbst prüfen';
     } else if (config.heim_provider.length) {
       status.className = 'status ok';
       status.textContent = 'Nicht dein Heim-Anbieter';

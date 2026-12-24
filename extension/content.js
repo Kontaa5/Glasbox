@@ -25,11 +25,20 @@
     }
   };
   const beiKlick = (e) => {
-    const el = e.target;
+    const el = e.composedPath()[0];   // auch in offenem Shadow DOM
     if (el instanceof HTMLInputElement && el.type === 'file') upload('Dateifeld');
   };
   const beiDrop = (e) => {
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) upload('Drag & Drop');
+  };
+
+  // Echte Klicks und Tasten melden (nie von der Seite erzeugte: isTrusted) – daran erkennt der Hintergrund,
+  // ob ein Seitenwechsel gewollt war. Kein Inhalt, nur „es gab eine Eingabe“, höchstens alle 300 ms.
+  let letzteEingabe = 0;
+  const beiEingabe = (e) => {
+    if (!e.isTrusted || Date.now() - letzteEingabe < 300) return;
+    letzteEingabe = Date.now();
+    chrome.runtime.sendMessage({ typ: 'eingabe' }).catch(() => {});
   };
 
   // document.open()/document.write() löscht alle Listener (z. B. bei Editor-iframes).
@@ -38,10 +47,12 @@
     window.addEventListener('sb-signal', beiSignal);
     document.addEventListener('click', beiKlick, true);
     document.addEventListener('drop', beiDrop, true);
+    for (const art of ['pointerdown', 'click', 'keydown']) window.addEventListener(art, beiEingabe, true);
   };
   anmelden();
 
-  const tick = () => {
+  const tick = (e) => {
+    if (e && !e.isTrusted) return;   // nicht auf von der Seite erzeugte Ereignisse reagieren
     const sichtbar = window === window.top && document.visibilityState === 'visible';
     if (!sichtbar && zaehler.worker === 0 && zaehler.wasm === 0) return;
     chrome.runtime.sendMessage({ typ: 'tick', sichtbar, ...zaehler }).catch(() => {});

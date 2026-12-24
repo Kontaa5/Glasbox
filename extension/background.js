@@ -1,6 +1,14 @@
 import { site, istWebUrl, ladeConfig, kuerzen } from './lib.js';
 
 const MAX_EINTRAEGE = 200;
+// Beginnt ein Seitenwechsel so kurz nach einer echten Eingabe (Klick/Taste), gilt er als vom Nutzer gewollt
+const EINGABE_GILT_MS = 5000;
+// Die Meldung der Eingabe kann knapp nach dem Beginn des Wechsels ankommen (z. B. Enter im Formular)
+const EINGABE_NACHZUEGLER_MS = 500;
+// Längere Ziel-Adressen werden auf der Sperrseite nur angezeigt, nicht geöffnet (sonst lädt sie nicht)
+const MAX_ZIEL = 8000;
+// Protokoll nur für die Erweiterung selbst – Webseiten-Prozesse (Content-Skripte) brauchen es nicht
+chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
 // configJetzt: dieselbe Config synchron (für die blockierende Weiterleitungs-Prüfung), null bis geladen
 let configJetzt = null;
 let configPromise = ladeConfig();
@@ -47,7 +55,10 @@ chrome.downloads.onCreated.addListener(async (item) => {
 // ---------- Weiterleitungen auf fremde Seiten blockieren ----------
 
 // tabId -> { url: zuletzt bestätigte URL, angefragt: URL beim Start der Navigation,
-//            erlauben: Seite, die nach „Trotzdem öffnen“ genau einmal erreicht werden darf }
+//            erlauben: Seite, die nach „Trotzdem öffnen“ genau einmal erreicht werden darf,
+//            eingabe: Zeit der letzten echten Eingabe auf der aktuellen Seite,
+//            beginn/gewollt: Start des laufenden Wechsels und ob eine Eingabe ihn ausgelöst hat.
+//            Gemessen wird am Beginn – ein langsamer Server darf einen echten Klick nicht zur Sperre machen }
 async function tabZustand(tabId) {
   const key = 'tab_' + tabId;
   return (await chrome.storage.session.get(key))[key] || {};
@@ -56,11 +67,28 @@ async function setzeTabZustand(tabId, z) {
   await chrome.storage.session.set({ ['tab_' + tabId]: z });
 }
 
-function sperre(tabId, vonUrl, nachUrl, art) {
+// Pro Tab strikt nacheinander: sonst überschreibt der Start der Weiterleitung den gerade erst
+// gespeicherten Ursprung – und die Sperre wüsste nicht mehr, woher der Sprung kam.
+const tabWarteschlangen = new Map();
+function imTab(tabId, aufgabe) {
+  const kette = (tabWarteschlangen.get(tabId) || Promise.resolve()).then(aufgabe).catch(() => {});
+  tabWarteschlangen.set(tabId, kette);
+  kette.then(() => { if (tabWarteschlangen.get(tabId) === kette) tabWarteschlangen.delete(tabId); });
+  return kette;
+}
+
+async function sperre(tabId, vonUrl, nachUrl, art) {
   protokolliere('weiterleitungen', { von: kuerzen(vonUrl, 300), nach: kuerzen(nachUrl, 300), art });
   const ziel = chrome.runtime.getURL('blocked.html') + '#' +
-    encodeURIComponent(JSON.stringify({ von: vonUrl, nach: nachUrl }));
-  return setzeTabZustand(tabId, { url: vonUrl }).then(() => chrome.tabs.update(tabId, { url: ziel }));
+    encodeURIComponent(JSON.stringify({
+      von: kuerzen(vonUrl, 2000), nach: nachUrl.length <= MAX_ZIEL ? nachUrl : '', nachText: kuerzen(nachUrl, 2000),
+    }));
+  await setzeTabZustand(tabId, { url: vonUrl });
+  try {
+    await chrome.tabs.update(tabId, { url: ziel });
+  } catch {
+    await chrome.tabs.update(tabId, { url: 'about:blank' }).catch(() => {});   // nie auf der fremden Seite bleiben
+  }
 }
 
 // Server-Weiterleitung (3xx) schon VOR dem Laden der Zielseite stoppen – deren Code läuft so nie.
@@ -76,26 +104,47 @@ try {
     if (!istWebUrl(nachUrl) || !istWebUrl(d.url)) return;
     const von = site(d.url), nach = site(nachUrl);
     if (!von || !nach || von === nach || configJetzt.erlaubte_weiterleitungen.includes(nach)) return;
-    sperre(d.tabId, d.url, nachUrl, 'Server, vor dem Laden gestoppt').catch(() => {});
+    imTab(d.tabId, () => sperre(d.tabId, d.url, nachUrl, 'Server, vor dem Laden gestoppt'));
     return { cancel: true };
   }, { urls: ['http://*/*', 'https://*/*'], types: ['main_frame'] }, ['blocking', 'responseHeaders']);
 } catch (e) {
   console.warn('Glasbox: Weiterleitungen nur nach dem Laden prüfbar', e);
 }
 
-chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
+const kuerzlich = (eingabe, zeit) => Boolean(eingabe) && zeit - eingabe < EINGABE_GILT_MS;
+
+chrome.webNavigation.onBeforeNavigate.addListener((d) => {
   if (d.frameId !== 0) return;
-  const z = await tabZustand(d.tabId);
-  z.angefragt = d.url;
-  await setzeTabZustand(d.tabId, z);
+  const beginn = Date.now();
+  imTab(d.tabId, async () => {
+    const z = await tabZustand(d.tabId);
+    await setzeTabZustand(d.tabId, { ...z, angefragt: d.url, beginn, gewollt: kuerzlich(z.eingabe, beginn) });
+  });
 });
 
-chrome.webNavigation.onCommitted.addListener(async (d) => {
-  if (d.frameId !== 0 || !istWebUrl(d.url)) return;
+chrome.webNavigation.onCommitted.addListener((d) => {
+  if (d.frameId !== 0) return;
+  // Zeitpunkt jetzt merken, nicht erst wenn die Warteschlange dran ist
+  const jetzt = Date.now();
+  imTab(d.tabId, () => pruefeWechsel(d, jetzt));
+});
+
+async function pruefeWechsel(d, jetzt) {
+  if (!istWebUrl(d.url)) {
+    // Dashboard, Sperrseite, Einstellungen: von dort startet alles neu. Andere Adressen (blob:, about:blank …)
+    // kann eine Webseite selbst öffnen – dann bleibt der Ursprung gemerkt.
+    if (/^(chrome-extension|chrome|brave):/.test(d.url)) await setzeTabZustand(d.tabId, {});
+    return;
+  }
   const z = await tabZustand(d.tabId);
   const q = d.transitionQualifiers || [];
   const serverWeiterleitung = q.includes('server_redirect');
-  const clientWeiterleitung = q.includes('client_redirect');
+  // Brave meldet client_redirect nicht immer (z. B. location.href, Link-Klick oder Formular per Skript nach
+  // kurzer Pause). Darum zählt auch jeder Wechsel „von der Seite aus“ ohne echte Eingabe davor.
+  const vonSeite = ['link', 'form_submit'].includes(d.transitionType) &&
+    !q.includes('forward_back') && !q.includes('from_address_bar');
+  const ohneEingabe = !(z.beginn ? z.gewollt : kuerzlich(z.eingabe, jetzt));
+  const clientWeiterleitung = q.includes('client_redirect') || (vonSeite && ohneEingabe);
 
   const vonUrl = serverWeiterleitung ? z.angefragt : z.url;
   const von = vonUrl && istWebUrl(vonUrl) ? site(vonUrl) : '';
@@ -109,9 +158,9 @@ chrome.webNavigation.onCommitted.addListener(async (d) => {
     return;
   }
   await setzeTabZustand(d.tabId, { url: d.url });
-});
+}
 
-chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove('tab_' + tabId));
+chrome.tabs.onRemoved.addListener((tabId) => imTab(tabId, () => chrome.storage.session.remove('tab_' + tabId)));
 
 // Seite sofort in „Leistung pro Seite“ eintragen, nicht erst nach der ersten CPU-Messung
 chrome.webNavigation.onCompleted.addListener((d) => {
@@ -214,6 +263,17 @@ chrome.runtime.onMessage.addListener((msg, sender, antwort) => {
   const vonErweiterung = sender.id === chrome.runtime.id &&
     typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
 
+  // Echte Eingabe auf der Seite (vom Content-Skript geprüft: isTrusted) – siehe pruefeWechsel
+  if (msg.typ === 'eingabe' && sender.tab) {
+    const zeit = Date.now(), tabId = sender.tab.id;
+    imTab(tabId, async () => {
+      const z = await tabZustand(tabId);
+      const gewollt = z.gewollt || (Boolean(z.beginn) && zeit - z.beginn < EINGABE_NACHZUEGLER_MS);
+      await setzeTabZustand(tabId, { ...z, eingabe: zeit, gewollt });
+    });
+    return;
+  }
+
   if (msg.typ === 'tick' && sender.tab && istWebUrl(sender.tab.url)) {
     const seite = site(sender.tab.url);
     const signale = { worker: zahlAus(msg.worker), wasm: zahlAus(msg.wasm) };
@@ -245,7 +305,8 @@ chrome.runtime.onMessage.addListener((msg, sender, antwort) => {
 
   if (msg.typ === 'einmalErlauben' && sender.tab && istWebUrl(msg.nach)) {
     const erlauben = site(msg.nach);
-    tabZustand(sender.tab.id).then((z) => setzeTabZustand(sender.tab.id, { ...z, erlauben })).then(() => antwort(true));
+    const tabId = sender.tab.id;
+    imTab(tabId, async () => setzeTabZustand(tabId, { ...await tabZustand(tabId), erlauben })).then(() => antwort(true));
     return true;
   }
   if (msg.typ === 'warnungQuittieren') {

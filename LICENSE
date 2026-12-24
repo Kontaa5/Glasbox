@@ -17,4 +17,6 @@ Fehlerfreiheit. Glasbox verringert Risiken, kann aber keinen vollständigen Schu
 Soweit gesetzlich zulässig, haftet Kontaa5 nicht für Schäden, die aus der Nutzung entstehen.
 
 Drittsoftware (Brave, linuxserver.io-Images, OrbStack, Docker) steht unter den Lizenzen ihrer
-jeweiligen Inhaber und ist nicht Teil dieses Repositorys.
+jeweiligen Inhaber und ist nicht Teil dieses Repositorys. Ausnahme: docker/seccomp-default.json und
+docker/seccomp-brave.json stammen aus Docker/Moby und stehen unter der Apache License 2.0
+(siehe docker/NOTICE.md); für sie gelten die Einschränkungen oben nicht.

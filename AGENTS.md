@@ -76,11 +76,18 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
   `no-new-privileges`; eigenes seccomp; chrome-sandbox **nicht** setuid; **kein `--no-sandbox`**.
 - Port nur `127.0.0.1:1111`; Selkies-Basic-Auth mit Zufallspasswort pro Start (gegen DNS-Rebinding:
   Selkies lässt die eigene Origin sonst immer durch). App schickt es per `URLAuthenticationChallenge`,
-  nur für 127.0.0.1:1111. Passwort nie in Befehlszeilen (`-e NAME` ohne Wert, curl `-K -`).
+  nur für 127.0.0.1:1111. Passwort nie in Befehlszeilen (`-e NAME` ohne Wert, curl `-K -`, Terminal-Fenster über `start.html`).
+- Port-Prüfung (`port_ist_unserer`): `docker run` meldet bei OrbStack KEINEN Fehler, wenn der Port schon belegt ist –
+  deshalb erst per `lsof` prüfen, dann erst Passwort senden.
+- IPv6 im Container aus; JavaScript immer `--jitless` (die JIT-Policy greift nicht auf `file://`).
+- Weiterleitungs-Sperre: Link/Formular-Wechsel ohne echte Eingabe (`isTrusted`, 5 s vor **Beginn** des Wechsels) = Weiterleitung.
+  Zustand pro Tab nur über `imTab()` ändern (sonst Wettlauf).
 - Selkies: Datei-Transfer aus, Mikro/Webcam/Teilen/Befehle gesperrt, Zwischenablage nur „rein“.
+- App: `WebKitSperren` (private WebKit-Schalter: WebRTC, WebTransport, Zwischenablage aus) – fehlt einer, startet die App nicht.
 - App: nonPersistent WebView-Store, Content-Rules nur 127.0.0.1:1111 (+ blob:/data:), keine Downloads,
   kein Datei-Dialog, Kamera/Mikro verweigert.
 - Erweiterung: Config über managed storage, Prototype-Pollution-Schutz, nie `innerHTML` mit fremden Daten.
+- Terminal-Fenster (`./sb`): Profil pro Sitzung, beim Beenden gelöscht; Downloads und WebRTC gesperrt. Schwächer als die App.
 - Eingaben aus einstellungen.json / `sb thema` werden validiert (Regex/Whitelist).
 - Restrisiko (Kette aus 3 unbekannten Exploits): < 1 %.
 
@@ -124,4 +131,5 @@ Aussehen nur für die Sitzung + Snippet · Dashboard-Redesign (100vh, Lesezeiche
 Cursor-Ausblenden · weiches Scrollen + Tempo · PDF nur im Labor · Cmd+W = Tab schließen ·
 Server-Weiterleitungen vor dem Laden gestoppt (webRequestBlocking) · Beenden prüft Löschen · Reste-Container weg ·
 Umbau auf linuxserver-Basis mit Selkies 2.3 (kein nginx/labwc mehr) · Update baut nach Fehlbau sicher neu.
+Security-Audit (Dez. 2026): 12 Lücken behoben, alle niedrig/mittel.
 Details: `git log`.
