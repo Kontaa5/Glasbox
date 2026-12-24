@@ -40,7 +40,8 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 ## Architektur
 
 - **Brave im OrbStack-Docker-Container** (`lscr.io/linuxserver/brave` → eigenes Image `glasbox:local`),
-  Bild per Selkies-Stream (labwc/Wayland, x264) auf `127.0.0.1:1111`.
+  Bild per Selkies-Stream (Selkies 2.3 mit eigenem Fenstermanager, Wayland, x264) auf `127.0.0.1:1111`,
+  geschützt mit zufälligem Passwort pro Start (`zugang`, Benutzer `glasbox`).
 - **Glasbox.app** (`app/Glasbox.swift`, WKWebView) zeigt den Stream. Gebaut mit `./baue-app.sh`
   (ad-hoc signiert, Hardened Runtime). Code + Docker-Dateien stecken in der App.
 - **`sb`** (Bash): `start | labor | stop | update | status | log | hochfahren | modus | thema`.
@@ -57,14 +58,12 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 | `sb` | Start/Stop, `docker run` mit Härtung, VPN-Check, Image-Bau bei Hash-Änderung |
 | `baue-app.sh` | baut Glasbox.app, kopiert docker/ + extension/ hinein, codesign |
 | `app/Glasbox.swift` | App: Startfenster (Normal/Labor, ⚙︎ Aussehen), Stream-Fenster, Tastenrouting, Scrollen, Cursor |
-| `docker/Dockerfile` | Image: Policies, Erweiterung, Firewall, labwc-Config, Fenster-Wächter, gschema, nginx-Host-Check |
+| `docker/Dockerfile` | Image: Policies, Erweiterung, Firewall, gschema, Sandbox ohne setuid |
 | `docker/policies.json` | ~69 Brave-Enterprise-Policies (JIT aus, LocalNetwork blockiert, Inkognito aus …) |
 | `docker/vorbereiten.py` | validiert einstellungen.json → erweiterung.json + modus.json (pro Modus) |
 | `docker/firewall.sh` | fail-closed iptables: private Netze, 198.18.0.0/15, Metadaten gesperrt |
-| `docker/labwc.xml` | fixedPosition, unMaximizeThreshold 100000, nur Kürzel Super+F23 → Maximize |
-| `docker/fenster-waechter.py` | maximiert gelöste Fenster alle 0,15 s wieder (IPC, nur lesen) |
-| `docker/glasbox.gschema.override` | Doppel-/Mittel-/Rechtsklick auf Tab-Leiste: nichts |
-| `docker/wrapped-brave` | Brave-Start (`--enable-smooth-scrolling`, Sandbox an), startet Wächter |
+| `docker/glasbox.gschema.override` | Doppel-/Mittel-/Rechtsklick auf Tab-Leiste: nichts; keine Fensterknöpfe |
+| `docker/wrapped-brave` | Brave-Start (`--enable-smooth-scrolling`, Sandbox an), Brave ohne eigenen Fensterrahmen |
 | `docker/seccomp-*.json`, `make-seccomp.py` | Docker-Default + clone/unshare/chroot für Chromium-Sandbox |
 | `extension/background.js` | Weiterleitungen, Downloads, Perf-Messung (alle 2 s), Auffälligkeiten, ein Fenster |
 | `extension/main-world.js` | Hooks: Kamera/Mikro, Standort, Benachrichtigung, Canvas/Audio-Fingerprint, Zwischenablage |
@@ -75,7 +74,9 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 
 - Container: `cap-drop ALL` + nur CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER, KILL, NET_ADMIN;
   `no-new-privileges`; eigenes seccomp; chrome-sandbox **nicht** setuid; **kein `--no-sandbox`**.
-- Port nur `127.0.0.1:1111`; nginx antwortet nur bei Host `127.0.0.1` (sonst 403).
+- Port nur `127.0.0.1:1111`; Selkies-Basic-Auth mit Zufallspasswort pro Start (gegen DNS-Rebinding:
+  Selkies lässt die eigene Origin sonst immer durch). App schickt es per `URLAuthenticationChallenge`,
+  nur für 127.0.0.1:1111. Passwort nie in Befehlszeilen (`-e NAME` ohne Wert, curl `-K -`).
 - Selkies: Datei-Transfer aus, Mikro/Webcam/Teilen/Befehle gesperrt, Zwischenablage nur „rein“.
 - App: nonPersistent WebView-Store, Content-Rules nur 127.0.0.1:1111 (+ blob:/data:), keine Downloads,
   kein Datei-Dialog, Kamera/Mikro verweigert.
@@ -88,7 +89,7 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 - **Nie über die laufende Glasbox-Sitzung des Besitzers testen** (Selkies erlaubt nur einen Client).
 - Eigenen Test-Container bauen: Image `glasbox:test`, Container `glasbox-test` auf **`127.0.0.1:1112`**,
   mit frischem Daten-Ordner in einem Temp-Verzeichnis (gleiche `docker run`-Flags wie in `sb`, Zeile ~241).
-  Bedienen über den eingebauten Browser, Fensterzustand per labwc-IPC (`GET_WINDOWS` auf `/config/.XDG/labwc.sock`).
+  Bedienen über den eingebauten Browser mit `http://glasbox:<zugang>@127.0.0.1:1112/` (Passwort aus dem Temp-Daten-Ordner).
 - Danach **immer aufräumen** (`docker stop glasbox-test`, Image löschen, keine Hintergrund-Container übrig lassen).
 - App-Änderungen: `./baue-app.sh`. Das Image baut sich bei Änderung an docker/ oder extension/ automatisch neu.
 - Geprüft wurde u. a.: Fenster fest bei Ziehen/Doppelklick/Cmd+Pfeil, Zoom, Perf nach ~4 s,
@@ -111,14 +112,16 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 - Trackpad-Scrollen nicht ganz so weich wie nativ – Latenz liegt am Streaming (Besitzer hat akzeptiert).
 - Perf-CPU = CPU des ganzen Containers, solange die Seite sichtbar ist (inkl. Stream-Encoding, ~4–10 % Grundlast; 100 % = 4 Kerne).
 - Fingerprinting in Workern (z. B. browserleaks) wird nicht erkannt.
-- Fenster lässt sich kurz anziehen, springt aber sofort zurück (Wächter).
+- Fenster fest über `SELKIES_WM_MAXIMIZE=true|locked` + Brave mit System-Rahmen (`custom_chrome_frame=false`),
+  Fenstermanager-Rahmen aus. Schaltet man im Tab-Leisten-Menü „System-Titelleiste“ ab, wäre der Rahmen bis zum Brave-Neustart wieder Braves eigener.
 
 ## Verlauf (Kurzfassung)
 
-Container-Härtung + Firewall · Selkies-Härtung · nginx-Host-Check · Brave-Policies · Erweiterung mit Dashboard ·
+Container-Härtung + Firewall · Selkies-Härtung · Host-Check (jetzt Passwort pro Start) · Brave-Policies · Erweiterung mit Dashboard ·
 Weiterleitungs-Sperre · Mining-/CPU-Erkennung · Auffälligkeiten (Berechtigungen, Fingerprinting, Zwischenablage) ·
-Fenster fest (labwc + gschema + Wächter) · nur ein Fenster, Inkognito aus · Zoom nur Seite, Brave-Größe über ⌘, ·
+Fenster fest (Selkies-WM gesperrt + gschema) · nur ein Fenster, Inkognito aus · Zoom nur Seite, Brave-Größe über ⌘, ·
 Aussehen nur für die Sitzung + Snippet · Dashboard-Redesign (100vh, Lesezeichen-Kacheln, IP-Karte) ·
 Cursor-Ausblenden · weiches Scrollen + Tempo · PDF nur im Labor · Cmd+W = Tab schließen ·
-Server-Weiterleitungen vor dem Laden gestoppt (webRequestBlocking) · Beenden prüft Löschen · Reste-Container weg.
+Server-Weiterleitungen vor dem Laden gestoppt (webRequestBlocking) · Beenden prüft Löschen · Reste-Container weg ·
+Umbau auf linuxserver-Basis mit Selkies 2.3 (kein nginx/labwc mehr) · Update baut nach Fehlbau sicher neu.
 Details: `git log`.

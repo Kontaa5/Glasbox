@@ -10,8 +10,29 @@ if [ ! -f /run/sb-firewall-ok ]; then
   exit 1
 fi
 
-# Fenster-Wächter: hält Brave maximiert (läuft weiter, wenn Brave neu startet)
-pgrep -f glasbox-fenster > /dev/null || setsid /usr/bin/python3 -I /usr/local/bin/glasbox-fenster < /dev/null > /dev/null 2>&1 &
+# Brave ohne eigene Fensterrahmen (Titelleiste vom Fenstermanager, der ist abgeschaltet):
+# So kann Brave sich nicht selbst „wiederherstellen“ – maximiert hält der Selkies-Fenstermanager
+# (SELKIES_WM_MAXIMIZE=true|locked in sb). Bei jedem Start erneut gesetzt.
+PREFS="$HOME/.config/BraveSoftware/Brave-Browser/Default/Preferences"
+mkdir -p "$(dirname "$PREFS")"
+/usr/bin/python3 -I - "$PREFS" <<'PY' || { echo "[Glasbox] Brave-Einstellungen nicht schreibbar" >&2; exit 1; }
+import json, os, sys
+p = sys.argv[1]
+try:
+    d = json.load(open(p, encoding="utf-8"))
+    if not isinstance(d, dict):
+        d = {}
+except (OSError, ValueError):
+    d = {}
+b = d.get("browser")
+if not isinstance(b, dict):
+    b = d["browser"] = {}
+b["custom_chrome_frame"] = False
+tmp = p + ".glasbox"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(d, f)
+os.replace(tmp, p)
+PY
 
 if pgrep brave > /dev/null; then
   rm -f "$HOME"/.config/BraveSoftware/Brave-Browser/Singleton*

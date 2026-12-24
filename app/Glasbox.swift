@@ -463,6 +463,32 @@ final class StreamController: NSWindowController, NSWindowDelegate, WKNavigation
         decisionHandler(ok ? .allow : .cancel)
     }
 
+    // Anmeldung am Stream: zufälliges Passwort pro Start (von sb in „zugang“ geschrieben, Benutzer „glasbox“).
+    // Nur für genau 127.0.0.1:1111 per HTTP-Basic; WebKit nutzt es danach auch für den WebSocket.
+    // Alles andere (fremde Server, andere Verfahren) wird abgelehnt.
+    func webView(_ v: WKWebView, didReceive c: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let ps = c.protectionSpace
+        guard ps.authenticationMethod == NSURLAuthenticationMethodHTTPBasic,
+              ps.host == "127.0.0.1", ps.port == 1111, ps.protocol == "http",
+              c.previousFailureCount < 2,   // 2. Versuch: Passwort nach Neustart frisch gelesen
+              let pw = Self.zugang() else {
+            completionHandler(.cancelAuthenticationChallenge, nil); return
+        }
+        completionHandler(.useCredential, URLCredential(user: "glasbox", password: pw, persistence: .forSession))
+    }
+
+    /// Passwort aus der Datei von sb – nur Zeichen, die secrets.token_urlsafe erzeugt.
+    static func zugang() -> String? {
+        let datei = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Glasbox/zugang")
+        guard let roh = try? String(contentsOf: datei, encoding: .utf8) else { return nil }
+        let pw = roh.trimmingCharacters(in: .whitespacesAndNewlines)
+        let erlaubt = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        guard (32...128).contains(pw.count), pw.unicodeScalars.allSatisfy(erlaubt.contains) else { return nil }
+        return pw
+    }
+
     // Keine Downloads: was nicht direkt angezeigt werden kann, wird verworfen.
     func webView(_ v: WKWebView, decidePolicyFor r: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {

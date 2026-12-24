@@ -4,3 +4,5 @@
 action-double-click-titlebar='none'
 action-middle-click-titlebar='none'
 action-right-click-titlebar='none'
+# Keine Fensterknöpfe (Minimieren/Maximieren/Schließen) – Brave bleibt maximiert und fest.
+button-layout=':'

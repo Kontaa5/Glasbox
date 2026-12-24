@@ -21,6 +21,9 @@ URL="http://127.0.0.1:${PORT}"
 # liegt der auf dem Schreibtisch/in Dokumenten, verlangt macOS Ordnerzugriff. Library braucht keine Freigabe.
 LAUFZEIT="$HOME/Library/Application Support/Glasbox"
 ZUSCHAUER="$LAUFZEIT/zuschauer"     # eigenes Brave-Profil nur für das Fenster
+# Zufälliges Passwort pro Start (Benutzer "glasbox"): Ohne es kommt niemand an den Stream – auch keine
+# Webseite im Mac-Browser per DNS-Rebinding (Selkies lässt Verbindungen von der eigenen Origin immer zu).
+ZUGANG="$LAUFZEIT/zugang"
 # Eigene, leere Docker-Konfiguration: Glasbox liest weder ~/.docker noch einen Schlüsselbund-Helfer
 # (dort steht oft "credsStore": "osxkeychain"). Für öffentliche Images braucht es keine Anmeldung.
 export DOCKER_CONFIG="$LAUFZEIT/docker"
@@ -118,8 +121,12 @@ vpn_check() {
   esac
 }
 
+# Hash über Build-Dateien UND das Brave-Basis-Image: neue Brave-Version → neu bauen,
+# auch wenn ein früherer Bau nach dem Download fehlgeschlagen ist.
 build_hash() {
-  (cd "$LAUFZEIT" && find build -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16)
+  { (cd "$LAUFZEIT" && find build -type f -print0 | sort -z | xargs -0 shasum -a 256)
+    docker image inspect -f '{{.Id}}' "$BASE" 2>/dev/null || true
+  } | shasum -a 256 | cut -c1-16
 }
 
 baue() {
@@ -150,13 +157,19 @@ update() {
   vorher=$(docker image inspect -f '{{.Id}}' "$BASE" 2>/dev/null || true)
   echo "Suche neue Brave-Version…"
   docker pull -q "$BASE" >/dev/null
-  date +%s > "$LAUFZEIT/update-geprueft"
-  if [ "$vorher" = "$(docker image inspect -f '{{.Id}}' "$BASE")" ]; then
+  # Build-Dateien auffrischen – im Modus der laufenden Sitzung (modus.json ist dort eingebunden).
+  local modus=normal
+  laeuft && modus=$(docker inspect -f '{{index .Config.Labels "glasbox.modus"}}' "$NAME")
+  [[ "$modus" =~ ^(normal|labor)$ ]] || modus=normal
+  python3 -I "$DIR/docker/vorbereiten.py" "$DIR" "$LAUFZEIT" "$modus" "$(mac_thema)" >/dev/null
+  if [ "$vorher" = "$(docker image inspect -f '{{.Id}}' "$BASE")" ] && image_aktuell; then
+    date +%s > "$LAUFZEIT/update-geprueft"
     gruen "✓ Brave ist aktuell"
     return
   fi
-  python3 -I "$DIR/docker/vorbereiten.py" "$DIR" "$LAUFZEIT" normal "$(mac_thema)" >/dev/null
   baue
+  # Erst nach erfolgreichem Bau als geprüft merken – sonst fragt der nächste Start wieder.
+  date +%s > "$LAUFZEIT/update-geprueft"
   gruen "✓ Neue Version: $(docker image inspect -f '{{index .Config.Labels "build_version"}}' "$BASE" | head -1)"
   if laeuft; then gelb "Läuft noch mit alter Version – ./sb stop und neu starten."; fi
 }
@@ -196,7 +209,7 @@ PY
 warte_bereit() {
   for _ in $(seq 1 45); do
     laeuft || fehler "Der Glasbox-Container wurde unerwartet beendet. Bitte neu starten."
-    curl -fs --max-time 2 -o /dev/null "$URL/" && return 0
+    printf 'user = "glasbox:%s"\n' "$(cat "$ZUGANG")" | curl -fs --max-time 2 -K - -o /dev/null "$URL/" && return 0
     sleep 1
   done
   fehler "Glasbox antwortet nicht (Details: ./sb log)."
@@ -213,7 +226,7 @@ oeffne_fenster() {
     --user-data-dir="$ZUSCHAUER" --use-mock-keychain \
     --no-first-run --no-default-browser-check --disable-extensions --disable-sync \
     --proxy-server="http://127.0.0.1:9" --proxy-bypass-list="<-loopback>;127.0.0.1:${PORT}" \
-    --app="$URL/"
+    --app="http://glasbox:$(cat "$ZUGANG")@127.0.0.1:${PORT}/"
   gruen "✓ Fenster geöffnet"
 }
 
@@ -248,6 +261,13 @@ start() {
   [[ "$tz" =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$ ]] || tz=UTC
 
   reste_loeschen
+  rm -f "$ZUGANG"
+  python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' > "$ZUGANG"
+  chmod 600 "$ZUGANG"
+  # Über die Umgebung weitergeben (-e NAME ohne Wert): steht so nicht in der Befehlszeile (ps).
+  local SELKIES_BASIC_AUTH_PASSWORD
+  SELKIES_BASIC_AUTH_PASSWORD=$(cat "$ZUGANG")
+  export SELKIES_BASIC_AUTH_PASSWORD
   docker run -d --rm --name "$NAME" --hostname "$NAME" \
     -p "127.0.0.1:${PORT}:3000" \
     --label glasbox.modus="$modus" \
@@ -260,6 +280,11 @@ start() {
     -e PUID=1000 -e PGID=1000 -e TZ="$tz" -e DISABLE_IPV6=true \
     -e HARDEN_DESKTOP=true \
     -e DISABLE_CLOSE_BUTTON=true -e DISABLE_MOUSE_BUTTONS=true -e RESTART_APP=true \
+    -e SELKIES_ENABLE_BASIC_AUTH=true -e SELKIES_BASIC_AUTH_USER=glasbox -e SELKIES_BASIC_AUTH_PASSWORD \
+    -e NO_WEBCAM=true -e NO_GAMEPAD=true \
+    -e SELKIES_WM_MAXIMIZE="true|locked" -e SELKIES_DESKTOP="false|locked" -e SELKIES_SESSION_SWITCH=false \
+    -e SELKIES_WM_KEYBINDS=false -e SELKIES_WM_MENUS=false -e SELKIES_WM_DECORATIONS=false \
+    -e SELKIES_PELORUS="false|locked" -e SELKIES_FRAME_ANCESTORS="'none'" \
     -e SELKIES_USE_CSS_SCALING="false|locked" \
     -e SELKIES_ENABLE_CLIPBOARD="in" \
     -e SELKIES_CLIPBOARD_SEAMLESS="false|locked" \
@@ -292,6 +317,7 @@ stop() {
   n=$(docker exec "$NAME" sh -c 'find /config -path /config/.config -prune -o -type f \( -path "*/Downloads/*" -o -path "*/Desktop/*" \) -print 2>/dev/null | wc -l' || echo "?")
   echo "Dateien in Downloads/Desktop des Containers: ${n// /} (werden jetzt gelöscht)"
   docker stop "$NAME" >/dev/null
+  rm -f "$ZUGANG"
   gruen "✓ Beendet – Container samt Verlauf, Cookies und Dateien gelöscht"
 }
 
