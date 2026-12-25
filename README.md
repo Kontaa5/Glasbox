@@ -209,8 +209,8 @@ Lokal bleiben nur Einstellungen, Schlüssel und Log (siehe oben). Kein Schutz is
 ## Mitmachen
 
 Issues und Pull Requests sind willkommen – z. B. für eine Linux-Version.
-Mit einem Pull Request erlaubst du Kontaa5, deinen Beitrag in Glasbox zu verwenden,
-zu ändern und weiterzugeben (siehe [LICENSE](LICENSE)).
+Dein Beitrag steht unter derselben Lizenz (GPL-3.0). Mit einem Pull Request erlaubst du Kontaa5 außerdem, deinen Beitrag in Glasbox zu verwenden,
+zu ändern und weiterzugeben – auch unter einer anderen Lizenz.
 
 ## Impressum
 
@@ -219,5 +219,7 @@ Betreiber und Entwickler: Kontaa5 · Kontakt: [github.com/Kontaa5](https://githu
 
 ## Lizenz
 
-Alle Rechte vorbehalten – siehe [LICENSE](LICENSE). Ansehen und Issues schreiben ist ausdrücklich erwünscht.
+Copyright © 2026 Kontaa5. [GPL-3.0](LICENSE) (nur Version 3): Du darfst Glasbox nutzen, ändern und weitergeben;
+weitergegebene Fassungen müssen mit Quellcode und unter derselben Lizenz bleiben. **Ohne jede Gewähr.**
+Ausnahme: die beiden seccomp-Dateien von Docker/Moby (Apache-2.0, siehe [docker/NOTICE.md](docker/NOTICE.md)).
 Brave, OrbStack und linuxserver.io gehören ihren jeweiligen Inhabern; Glasbox steht in keiner Verbindung zu ihnen.
