@@ -64,7 +64,10 @@ async function tabZustand(tabId) {
   return (await chrome.storage.session.get(key))[key] || {};
 }
 async function setzeTabZustand(tabId, z) {
-  await chrome.storage.session.set({ ['tab_' + tabId]: z });
+  // Riesen-Adressen kürzen: sonst wäre der Speicher voll, der Ursprung ginge verloren und die Sperre ließe durch
+  const kurz = { ...z };
+  for (const k of ['url', 'angefragt']) if (typeof kurz[k] === 'string') kurz[k] = kurz[k].slice(0, MAX_ZIEL);
+  await chrome.storage.session.set({ ['tab_' + tabId]: kurz });
 }
 
 // Pro Tab strikt nacheinander: sonst überschreibt der Start der Weiterleitung den gerade erst
@@ -98,9 +101,11 @@ try {
   chrome.webRequest.onHeadersReceived.addListener((d) => {
     if (d.type !== 'main_frame' || d.tabId < 0 || d.statusCode < 300 || d.statusCode > 399 || !configJetzt) return;
     const ort = (d.responseHeaders || []).find((h) => h.name.toLowerCase() === 'location');
-    if (!ort || typeof ort.value !== 'string') return;
+    if (!ort) return;
+    // Mit Zeichen außerhalb von UTF-8 liefert Brave nur die rohen Bytes
+    const roh = ort.value ?? new TextDecoder('latin1').decode(new Uint8Array(ort.binaryValue || []));
     let nachUrl;
-    try { nachUrl = new URL(ort.value, d.url).href; } catch { return; }
+    try { nachUrl = new URL(roh, d.url).href; } catch { return; }
     if (!istWebUrl(nachUrl) || !istWebUrl(d.url)) return;
     const von = site(d.url), nach = site(nachUrl);
     if (!von || !nach || von === nach || configJetzt.erlaubte_weiterleitungen.includes(nach)) return;
@@ -119,6 +124,16 @@ chrome.webNavigation.onBeforeNavigate.addListener((d) => {
   imTab(d.tabId, async () => {
     const z = await tabZustand(d.tabId);
     await setzeTabZustand(d.tabId, { ...z, angefragt: d.url, beginn, gewollt: kuerzlich(z.eingabe, beginn) });
+  });
+});
+
+// Leeres Fenster (window.open ohne Adresse): die öffnende Seite kann es später weiterschicken – Ursprung mitgeben
+chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => {
+  if (istWebUrl(d.url)) return;
+  imTab(d.tabId, async () => {
+    const quelle = await tabZustand(d.sourceTabId);
+    const z = await tabZustand(d.tabId);
+    if (!z.url) await setzeTabZustand(d.tabId, { ...z, url: quelle.url, eingabe: quelle.eingabe });
   });
 });
 
@@ -146,15 +161,17 @@ async function pruefeWechsel(d, jetzt) {
   const ohneEingabe = !(z.beginn ? z.gewollt : kuerzlich(z.eingabe, jetzt));
   const clientWeiterleitung = q.includes('client_redirect') || (vonSeite && ohneEingabe);
 
-  const vonUrl = serverWeiterleitung ? z.angefragt : z.url;
-  const von = vonUrl && istWebUrl(vonUrl) ? site(vonUrl) : '';
   const nach = site(d.url);
+  const fremd = (u) => Boolean(u && nach && istWebUrl(u) && site(u) && site(u) !== nach);
+  // Beides prüfen: Eine Seite kann auch zu einer fremden Adresse springen, die dann innerhalb ihrer Seite umleitet
+  const vomServer = serverWeiterleitung && fremd(z.angefragt);
+  const vonDerSeite = clientWeiterleitung && fremd(z.url);
   const config = await configPromise;
   // „Trotzdem öffnen“ gilt nur für genau die angezeigte Zielseite, nicht für weitere Sprünge danach
   const erlaubt = z.erlauben === nach || config.erlaubte_weiterleitungen.includes(nach);
 
-  if ((serverWeiterleitung || clientWeiterleitung) && von && nach && von !== nach && !erlaubt) {
-    await sperre(d.tabId, vonUrl, d.url, serverWeiterleitung ? 'Server' : 'Seite (JavaScript/Meta)');
+  if ((vomServer || vonDerSeite) && !erlaubt) {
+    await sperre(d.tabId, vomServer ? z.angefragt : z.url, d.url, vomServer ? 'Server' : 'Seite (JavaScript/Meta)');
     return;
   }
   await setzeTabZustand(d.tabId, { url: d.url });

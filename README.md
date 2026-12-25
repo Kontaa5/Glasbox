@@ -108,15 +108,16 @@ Beim ersten Start wird `~/Library/Application Support/Glasbox/einstellungen.json
 | `heim_provider` | Teil des Namens deines Internet-Anbieters → rote Warnung, wenn das VPN aus ist |
 | `erlaubte_weiterleitungen` | Ziel-Domains, auf die ohne Rückfrage weitergeleitet werden darf |
 | `cpu_warnung_prozent` | ab welchem Ø-Verbrauch eine Seite als „hoher Verbrauch“ markiert wird |
-| `cpu_kerne`, `arbeitsspeicher_gb` | Obergrenze für den Container (schützt den Mac vor Minern) |
+| `cpu_kerne`, `arbeitsspeicher_gb` | Obergrenze für den Container (schützt den Mac vor Minern). Unter 4 GB Arbeitsspeicher wird Brave eng |
 | `speicherplatz_gb` | Platz für Browserdaten und Downloads im Container (Standard 2). Liegt im Arbeitsspeicher, daher höchstens die Hälfte von `arbeitsspeicher_gb` |
 | `aussehen` | optional: `design` (`auto`/`hell`/`dunkel`), `schrift` (`system`/`serif`/`mono`/`schmal`), `schriftgroesse` (12–20), `brave_groesse` (75/88/100/112/125/150), `scroll_tempo` (15/25/40/60/80/100, Trackpad) – am einfachsten über Aussehen → „Für einstellungen.json kopieren“ |
 
 ### Was beim Beenden gelöscht wird
 
 `Beenden` bzw. `./sb stop` löscht den Container **und** seinen Speicher (Verlauf, Cookies, Cache,
-heruntergeladene Dateien). Übrig bleiben nur: das Brave-Image (das Programm, ohne Surf-Daten),
-deine Einstellungen, der Signierschlüssel und das App-Log (ohne Surf-Daten) in Library.
+heruntergeladene Dateien). Alles davon liegt nur im Arbeitsspeicher, nie auf der Festplatte.
+Übrig bleiben nur: Brave-Images (das Programm, ohne Surf-Daten) und in Library deine Einstellungen samt Lesezeichen,
+der Signierschlüssel, Build-Dateien und das App-Log (ohne Surf-Daten).
 
 ## Wie es funktioniert
 
@@ -173,6 +174,8 @@ Das Fenster zeigt nur einen **Bildstream**. Der Code der Webseiten läuft aussch
 - Programme auf deinem Mac können `127.0.0.1:1111` erreichen, kommen aber ohne das Passwort nicht hinein.
 - Springt eine Seite erst mehr als 5 s nach deiner letzten Eingabe selbst weiter (z. B. Bestätigung am Handy),
   kommt die Sperrseite. Ebenso bei Links in PDFs (Labor). Seiten, die du brauchst: `erlaubte_weiterleitungen`.
+- Webseiten sehen die Zeitzone deines Macs – auch mit VPN.
+- Eine schon gesperrte Seite kann per „Vorwärts“ im Verlauf wieder erscheinen.
 - In Netzen mit öffentlichen IP-Adressen (z. B. manche Unis) sperrt die Firewall Nachbargeräte nicht.
 
 ## Datenschutz
@@ -182,7 +185,7 @@ Diese Verbindungen gibt es:
 
 | Wohin | Wann | Was |
 |---|---|---|
-| [ipinfo.io](https://ipinfo.io/privacy-policy) (Ersatz: [ipify.org](https://www.ipify.org)) | bei jedem neuen Tab und bei ↻ | deine IP-Adresse – für die Anzeige „Deine IP“. Die Dienste sitzen in den USA |
+| [ipinfo.io](https://ipinfo.io/privacy-policy) (Ersatz: [ipify.org](https://www.ipify.org)) | bei jedem neuen Tab, bei ↻ und wenn sich das Aussehen ändert | deine IP-Adresse – für die Anzeige „Deine IP“. Die Dienste sitzen in den USA |
 | lscr.io / GitHub Container Registry | erster Start, Update | Abruf des Brave-Images |
 | Brave und die besuchten Websites | beim Surfen | wie in jedem Browser; z. B. Filterlisten, Safe Browsing, Suche ([Brave-Datenschutz](https://brave.com/privacy/browser/)) |
 

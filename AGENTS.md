@@ -29,7 +29,7 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 1. **Nichts rein, nichts raus.** Nichts vom Mac auf die Seiten, nichts von den Seiten auf den Mac.
    - Keine Downloads/Uploads zum Mac. Zwischenablage nur Mac → Container, **nie Container → Mac** (bewusst gesperrt).
    - Container sieht keinen Mac-Ordner.
-2. **Wegwerfen.** Beim Beenden wird alles gelöscht (Container `--rm`, Volume weg).
+2. **Wegwerfen.** Beim Beenden wird alles gelöscht (Container `--rm`, Daten nur in tmpfs).
 3. **Keine dauerhaften Einstellungen über die GUI.** Alles in der App/im Dashboard gilt nur für die Sitzung.
    Dauerhaft nur, wenn der Besitzer selbst `einstellungen.json` bearbeitet. Die App erzeugt dafür nur den
    Text („Für einstellungen.json kopieren“) – sie **schreibt die Datei nie** (Security).
@@ -59,7 +59,7 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 | `baue-app.sh` | baut Glasbox.app, kopiert docker/ + extension/ hinein, codesign |
 | `app/Glasbox.swift` | App: Startfenster (Normal/Labor, ⚙︎ Aussehen), Stream-Fenster, Tastenrouting, Scrollen, Cursor |
 | `docker/Dockerfile` | Image: Policies, Erweiterung, Firewall, gschema, Sandbox ohne setuid |
-| `docker/policies.json` | ~69 Brave-Enterprise-Policies (JIT aus, LocalNetwork blockiert, Inkognito aus …) |
+| `docker/policies.json` | ~68 Brave-Enterprise-Policies (JIT aus, LocalNetwork blockiert, Inkognito aus …) |
 | `docker/vorbereiten.py` | validiert einstellungen.json → erweiterung.json + modus.json (pro Modus) |
 | `docker/firewall.sh` | fail-closed iptables: private Netze, 198.18.0.0/15, Metadaten gesperrt |
 | `docker/glasbox.gschema.override` | Doppel-/Mittel-/Rechtsklick auf Tab-Leiste: nichts; keine Fensterknöpfe |
@@ -97,7 +97,7 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
 
 - **Nie über die laufende Glasbox-Sitzung des Besitzers testen** (Selkies erlaubt nur einen Client).
 - Eigenen Test-Container bauen: Image `glasbox:test`, Container `glasbox-test` auf **`127.0.0.1:1112`**,
-  mit frischem Daten-Ordner in einem Temp-Verzeichnis (gleiche `docker run`-Flags wie in `sb`, Zeile ~241).
+  mit frischem Daten-Ordner in einem Temp-Verzeichnis (gleiche `docker run`-Flags wie in `sb`, Funktion `start`).
   Bedienen über den eingebauten Browser mit `http://glasbox:<zugang>@127.0.0.1:1112/` (Passwort aus dem Temp-Daten-Ordner).
 - Danach **immer aufräumen** (`docker stop glasbox-test`, Image löschen, keine Hintergrund-Container übrig lassen).
 - App-Änderungen: `./baue-app.sh`. Das Image baut sich bei Änderung an docker/ oder extension/ automatisch neu.

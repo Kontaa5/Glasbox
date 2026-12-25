@@ -302,7 +302,8 @@ final class AussehenController: NSWindowController {
 ///     überschreiben (nie Container → Mac).
 enum WebKitSperren {
     private static let funktionen: Set<String> = ["PeerConnectionEnabled", "WebTransportEnabled",
-                                                  "AsyncClipboardAPIEnabled", "JavaScriptCanAccessClipboard"]
+                                                  "AsyncClipboardAPIEnabled", "JavaScriptCanAccessClipboard",
+                                                  "WebShareEnabled", "WebShareFileAPIEnabled"]   // Teilen-Menü: nichts raus
 
     /// Läuft in jedem Frame vor dem Code der Seite; nicht zurücksetzbar.
     private static let skript = """
@@ -552,7 +553,7 @@ final class StreamController: NSWindowController, NSWindowDelegate, WKNavigation
                  completionHandler: @escaping ([URL]?) -> Void) { completionHandler(nil) }
 
     // Absturz des Web-Prozesses: einfach neu laden.
-    func webViewWebContentProcessDidTerminate(_ v: WKWebView) { v.load(URLRequest(url: adresse)) }
+    func webViewWebContentProcessDidTerminate(_ v: WKWebView) { neuLaden(nil) }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         schliessenGewuenscht?()
@@ -564,7 +565,18 @@ final class StreamController: NSWindowController, NSWindowDelegate, WKNavigation
         webView.evaluateJavaScript("window.glasboxSetzeTempo && window.glasboxSetzeTempo(\(Double(aussehen.scrollTempo) / 100))")
     }
 
-    @objc func neuLaden(_ sender: Any?) { webView.load(URLRequest(url: adresse)) }
+    /// Erst prüfen, ob der Container läuft und Port 1111 wirklich ihm gehört – sonst könnte dort ein fremdes Programm antworten.
+    @objc func neuLaden(_ sender: Any?) {
+        DispatchQueue.global().async { [weak self] in
+            let (_, aus) = Sb.ausfuehren(["modus"])
+            let laeuft = ["normal", "labor"].contains(aus.trimmingCharacters(in: .whitespacesAndNewlines))
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if laeuft { self.webView.load(URLRequest(url: adresse)); return }
+                self.webView.loadHTMLString("<body style='background:#0f1115;color:#8b92a0;font:15px system-ui;display:grid;place-items:center;height:90vh'>Glasbox läuft nicht mehr – mit Cmd+Q beenden und neu starten.</body>", baseURL: nil)
+            }
+        }
+    }
 }
 
 // MARK: - App

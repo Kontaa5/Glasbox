@@ -269,12 +269,13 @@ oeffne_fenster() {
   [[ "$pw" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || fehler "Zugang ungültig – bitte ./sb stop und neu starten."
   printf '<!doctype html><meta charset="utf-8"><title>Glasbox</title><meta http-equiv="refresh" content="0;url=http://glasbox:%s@127.0.0.1:%s/">\n' \
     "$pw" "$PORT" > "$start_datei"
+  # Inkognito: was die Seite speichert, bleibt im Arbeitsspeicher und kann die Festplatte nicht füllen.
   # Eigenes Profil (keine Erweiterungen, keine Cookies deiner anderen Seiten), kein Schlüsselbund.
   # Alles außer 127.0.0.1:PORT läuft auf einen toten Proxy -> das Fenster kann nur mit dem Container
   # reden, nicht mit deinen anderen localhost-Apps (Next, pgAdmin …) und nicht ins Internet.
   open -na "Brave Browser" --args \
     --user-data-dir="$ZUSCHAUER" --use-mock-keychain \
-    --no-first-run --no-default-browser-check --disable-extensions --disable-sync \
+    --incognito --no-first-run --no-default-browser-check --disable-extensions --disable-sync \
     --proxy-server="http://127.0.0.1:9" --proxy-bypass-list="<-loopback>;127.0.0.1:${PORT}" \
     --app="$(python3 -I -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$start_datei")"
   gruen "✓ Fenster geöffnet"
@@ -290,7 +291,7 @@ start() {
     local aktiv
     aktiv=$(docker inspect -f '{{index .Config.Labels "glasbox.modus"}}' "$NAME")
     [ "$aktiv" = "$modus" ] || fehler "Glasbox läuft schon im Modus „${aktiv}“. Erst ./sb stop, dann neu starten."
-    [ "$fenster" = ohne-fenster ] || oeffne_fenster
+    if [ "$fenster" = ohne-fenster ]; then warte_bereit; else oeffne_fenster; fi
     return
   fi
   vpn_check
@@ -307,6 +308,9 @@ start() {
   local res cpu ram platz tz
   res=$(python3 -I "$DIR/docker/vorbereiten.py" "$DIR" "$LAUFZEIT" "$modus" "$(mac_thema)") || fehler "einstellungen.json fehlerhaft (Details im Terminal bzw. in $LAUFZEIT/app.log)."
   read -r cpu ram platz <<<"$res"
+  # Bei wenig Arbeitsspeicher kleiner – zählt alles zum selben Limit
+  local shm=1g tmp=512m
+  [ "$ram" -ge 4 ] || { shm=$((ram * 256))m; tmp=$((ram * 128))m; }
   image_aktuell || baue
   # Zeitzone vom Mac übernehmen (nichts Persönliches fest im Code)
   tz=$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')
@@ -322,13 +326,14 @@ start() {
   SELKIES_BASIC_AUTH_PASSWORD=$(cat "$ZUGANG")
   export SELKIES_BASIC_AUTH_PASSWORD
   # Speicherplatz-Limit: Alles Beschreibbare liegt in tmpfs mit fester Größe. (--storage-opt size ignoriert
-  # OrbStack ohne Fehlermeldung.) Zählt zum Arbeitsspeicher-Limit und ist beim Stoppen sofort weg.
+  # OrbStack ohne Fehlermeldung.) Zählt zum Arbeitsspeicher-Limit und ist beim Stoppen sofort weg;
+  # memory-swap = memory: kein Swap, Surf-Daten landen so nie auf der Festplatte.
   docker run -d --rm --name "$NAME" --hostname "$NAME" \
     -p "127.0.0.1:${PORT}:3000" \
     --label glasbox.modus="$modus" \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=2 \
-    --shm-size=1g --memory="${ram}g" --cpus="$cpu" --pids-limit=4096 \
-    --tmpfs /config:size="${platz}g",mode=0755 --tmpfs /tmp:size=512m,mode=1777 --tmpfs /var/tmp:size=64m,mode=1777 --tmpfs /run/lock:size=1m,mode=1777 \
+    --shm-size="$shm" --memory="${ram}g" --memory-swap="${ram}g" --cpus="$cpu" --pids-limit=4096 \
+    --tmpfs /config:size="${platz}g",mode=0755 --tmpfs /tmp:size="$tmp",mode=1777 --tmpfs /var/tmp:size=64m,mode=1777 --tmpfs /run/lock:size=1m,mode=1777 \
     --security-opt no-new-privileges \
     --security-opt seccomp="$LAUFZEIT/build/seccomp-brave.json" \
     --cap-drop ALL \
@@ -413,7 +418,8 @@ case "${1:-start}" in
   update) update;;
   status) status;;
   thema) thema_setzen "${2:-}" "${3:-}" "${4:-}";;
-  modus) laeuft && docker inspect -f '{{index .Config.Labels "glasbox.modus"}}' "$NAME" || true;;
+  # Nur wenn auch der Port wirklich dem Container gehört – die App öffnet danach das Fenster
+  modus) laeuft && port_ist_unserer && docker inspect -f '{{index .Config.Labels "glasbox.modus"}}' "$NAME" || true;;
   # Steuerzeichen raus: der Container soll dein Terminal nicht steuern können (z. B. Zwischenablage per OSC 52)
   log) docker logs --tail 80 "$NAME" 2>&1 | python3 -I -c '
 import sys
