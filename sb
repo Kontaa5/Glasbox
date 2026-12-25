@@ -304,9 +304,9 @@ start() {
 
   # Während der Fragen könnte Glasbox woanders gestartet worden sein – dessen Dateien nicht überschreiben
   if laeuft; then fehler "Glasbox wurde inzwischen schon gestartet."; fi
-  local res cpu ram tz
+  local res cpu ram platz tz
   res=$(python3 -I "$DIR/docker/vorbereiten.py" "$DIR" "$LAUFZEIT" "$modus" "$(mac_thema)") || fehler "einstellungen.json fehlerhaft (Details im Terminal bzw. in $LAUFZEIT/app.log)."
-  cpu=${res% *}; ram=${res#* }
+  read -r cpu ram platz <<<"$res"
   image_aktuell || baue
   # Zeitzone vom Mac übernehmen (nichts Persönliches fest im Code)
   tz=$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')
@@ -321,11 +321,14 @@ start() {
   local SELKIES_BASIC_AUTH_PASSWORD
   SELKIES_BASIC_AUTH_PASSWORD=$(cat "$ZUGANG")
   export SELKIES_BASIC_AUTH_PASSWORD
+  # Speicherplatz-Limit: Alles Beschreibbare liegt in tmpfs mit fester Größe. (--storage-opt size ignoriert
+  # OrbStack ohne Fehlermeldung.) Zählt zum Arbeitsspeicher-Limit und ist beim Stoppen sofort weg.
   docker run -d --rm --name "$NAME" --hostname "$NAME" \
     -p "127.0.0.1:${PORT}:3000" \
     --label glasbox.modus="$modus" \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=2 \
     --shm-size=1g --memory="${ram}g" --cpus="$cpu" --pids-limit=4096 \
+    --tmpfs /config:size="${platz}g",mode=0755 --tmpfs /tmp:size=512m,mode=1777 --tmpfs /var/tmp:size=64m,mode=1777 --tmpfs /run/lock:size=1m,mode=1777 \
     --security-opt no-new-privileges \
     --security-opt seccomp="$LAUFZEIT/build/seccomp-brave.json" \
     --cap-drop ALL \

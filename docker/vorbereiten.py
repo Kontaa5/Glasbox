@@ -10,7 +10,7 @@
 keinen Zugriff auf Schreibtisch/Dokumente verlangen muss.
 
 Aufruf: python3 -I docker/vorbereiten.py <codeordner> <datenordner> <normal|labor> [hell|dunkel]
-Ausgabe (stdout): "<cpu_kerne> <arbeitsspeicher_gb>"
+Ausgabe (stdout): "<cpu_kerne> <arbeitsspeicher_gb> <speicherplatz_gb>"
 """
 import base64
 import hashlib
@@ -100,6 +100,8 @@ schriftgroesse = sg if isinstance(sg, int) and not isinstance(sg, bool) and 12 <
 
 cpu = zahl("cpu_kerne", 1, 64, 4)
 ram = zahl("arbeitsspeicher_gb", 2, 64, 6)
+# Liegt im Arbeitsspeicher (siehe sb), darum höchstens die Hälfte davon – der Rest bleibt für Brave
+platz = min(zahl("speicherplatz_gb", 1, 32, 2), ram // 2)
 erweiterung = {
     "lesezeichen": lesezeichen[:100],
     "heim_provider": texte("heim_provider"),
@@ -123,4 +125,4 @@ else:
     regeln = {"DownloadRestrictions": 3, "AllowFileSelectionDialogs": False, "AlwaysOpenPdfExternally": True}
 json.dump(regeln, open(os.path.join(laufzeit, "modus.json"), "w", encoding="utf-8"), indent=1)
 
-print(f"{cpu} {ram}")
+print(f"{cpu} {ram} {platz}")

@@ -109,6 +109,7 @@ Beim ersten Start wird `~/Library/Application Support/Glasbox/einstellungen.json
 | `erlaubte_weiterleitungen` | Ziel-Domains, auf die ohne Rückfrage weitergeleitet werden darf |
 | `cpu_warnung_prozent` | ab welchem Ø-Verbrauch eine Seite als „hoher Verbrauch“ markiert wird |
 | `cpu_kerne`, `arbeitsspeicher_gb` | Obergrenze für den Container (schützt den Mac vor Minern) |
+| `speicherplatz_gb` | Platz für Browserdaten und Downloads im Container (Standard 2). Liegt im Arbeitsspeicher, daher höchstens die Hälfte von `arbeitsspeicher_gb` |
 | `aussehen` | optional: `design` (`auto`/`hell`/`dunkel`), `schrift` (`system`/`serif`/`mono`/`schmal`), `schriftgroesse` (12–20), `brave_groesse` (75/88/100/112/125/150), `scroll_tempo` (15/25/40/60/80/100, Trackpad) – am einfachsten über Aussehen → „Für einstellungen.json kopieren“ |
 
 ### Was beim Beenden gelöscht wird
@@ -141,7 +142,7 @@ Das Fenster zeigt nur einen **Bildstream**. Der Code der Webseiten läuft aussch
    und DNS-Rebinding kommen nicht hinein. Hält ein anderes Programm den Port, startet das Fenster nicht.
 4. **Brave-Sandbox an** (im Basis-Image aus): Namespace + seccomp. Fehlt sie, startet Brave nicht.
 5. **Container gehärtet**: fast alle Linux-Rechte entfernt, `no-new-privileges`, kein sudo, kein Terminal,
-   Speicher-/CPU-/Prozess-Limit.
+   Limit für Arbeitsspeicher, CPU, Prozesse und Speicherplatz.
 6. **Firewall im Container**: Router, NAS, der Mac, das OrbStack-Netz und alles im lokalen Netz sind gesperrt.
    IPv6 ist im Container aus. Ohne aktive Firewall startet Brave nicht.
 7. **Abgeriegeltes Fenster** (Glasbox.app, Apple WebKit): lädt ausschließlich `127.0.0.1:1111` –
@@ -207,6 +208,11 @@ Lokal bleiben nur Einstellungen, Schlüssel und Log (siehe oben). Kein Schutz is
 Issues und Pull Requests sind willkommen – z. B. für eine Linux-Version.
 Mit einem Pull Request erlaubst du Kontaa5, deinen Beitrag in Glasbox zu verwenden,
 zu ändern und weiterzugeben (siehe [LICENSE](LICENSE)).
+
+## Impressum
+
+Betreiber und Entwickler: Kontaa5 · Kontakt: [github.com/Kontaa5](https://github.com/Kontaa5) oder per
+[Issue](https://github.com/Kontaa5/Glasbox/issues). Privates, kostenloses Projekt ohne Werbung und Einnahmen.
 
 ## Lizenz
 

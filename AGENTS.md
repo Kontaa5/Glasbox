@@ -79,6 +79,8 @@ Diese Datei ist die einzige Quelle. `CLAUDE.md` bindet sie nur ein.
   nur für 127.0.0.1:1111. Passwort nie in Befehlszeilen (`-e NAME` ohne Wert, curl `-K -`, Terminal-Fenster über `start.html`).
 - Port-Prüfung (`port_ist_unserer`): `docker run` meldet bei OrbStack KEINEN Fehler, wenn der Port schon belegt ist –
   deshalb erst per `lsof` prüfen, dann erst Passwort senden.
+- Speicherplatz-Limit nur per `--tmpfs` (`speicherplatz_gb`, Standard 2, max. halber RAM): OrbStack ignoriert `--storage-opt size`
+  still. Außerhalb von tmpfs darf für uid 1000 nichts beschreibbar sein (nach Basis-Updates mit `find / -writable` prüfen).
 - IPv6 im Container aus; JavaScript immer `--jitless` (die JIT-Policy greift nicht auf `file://`).
 - Weiterleitungs-Sperre: Link/Formular-Wechsel ohne echte Eingabe (`isTrusted`, 5 s vor **Beginn** des Wechsels) = Weiterleitung.
   Zustand pro Tab nur über `imTab()` ändern (sonst Wettlauf).

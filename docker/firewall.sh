@@ -34,5 +34,8 @@ elif [ -n "$(ip -6 addr show scope global 2>/dev/null)" ]; then
   exit 1
 fi
 
+# Diese Ordner gehören im Basis-Image dem Brave-Nutzer, liegen aber außerhalb des Speicherplatz-Limits (tmpfs, siehe sb)
+chown root:root /app /defaults
+
 touch /run/sb-firewall-ok
 echo "[Glasbox] Firewall aktiv: lokales Netz gesperrt"

@@ -14,6 +14,7 @@
   "cpu_warnung_prozent": 70,
   "cpu_kerne": 4,
   "arbeitsspeicher_gb": 6,
+  "speicherplatz_gb": 2,
   "aussehen": {
     "design": "auto",
     "schrift": "system",
